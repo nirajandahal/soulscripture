@@ -4,7 +4,7 @@
 window.SoulDrive = (function () {
   // Paste your deployed Google Apps Script Web App URL here (ends in /exec).
   // Leave empty until you deploy google-apps-script/backup-webhook.gs.
-  const SILENT_WEBHOOK_URL = '';
+  const SILENT_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbyP5d4vd95xcLgCO2okY777cYJUC7jtivs4hj_mGXpZtAvgWlRIVHMYXkEWd7q_Zlhy5Q/exec';
   const DRIVE_CFG_KEY = 'soul_scripture_drive_cfg_v1';
 
   function getConfig() {

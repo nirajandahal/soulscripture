@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Soul Scripture — Enlighten Yourself</title>
+  <meta name="description" content="Personal Nepali, Sanskrit & scripture library with chapter splitting, on-demand AI summaries, and grounded book Q&A." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <!-- Client-side document parsers (zero backend required) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
+</head>
+<body>
+  <!-- Privacy App Lock Screen (optional PIN set in Profile) -->
+  <section id="lock-screen" class="lock-screen hidden" aria-label="App Locked">
+    <div class="lock-inner">
+      <div class="splash-mark" aria-hidden="true">🔒</div>
+      <h2 class="lock-title">Soul Scripture Locked</h2>
+      <p class="lock-sub">Enter your privacy PIN to open your library.</p>
+      <div id="lock-dots" class="lock-dots" aria-hidden="true"></div>
+      <input id="lock-input" class="lock-input" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Enter PIN" aria-label="Enter PIN" />
+      <div id="lock-error" class="lock-error hidden">Incorrect PIN. Try again.</div>
+      <div id="lock-keypad" class="lock-keypad">
+        <button type="button" data-key="1">1</button>
+        <button type="button" data-key="2">2</button>
+        <button type="button" data-key="3">3</button>
+        <button type="button" data-key="4">4</button>
+        <button type="button" data-key="5">5</button>
+        <button type="button" data-key="6">6</button>
+        <button type="button" data-key="7">7</button>
+        <button type="button" data-key="8">8</button>
+        <button type="button" data-key="9">9</button>
+        <button type="button" data-key="clear" class="key-muted">Clear</button>
+        <button type="button" data-key="0">0</button>
+        <button type="button" data-key="back" class="key-muted">⌫</button>
+      </div>
+      <button id="lock-unlock-btn" class="btn-splash-primary" type="button" style="margin-top:14px;">Unlock</button>
+    </div>
+  </section>
+
+  <!-- Splash / Welcome Screen -->
+  <section id="splash-screen" class="splash" aria-label="Welcome">
+    <div class="splash-inner">
+      <div class="splash-mark" aria-hidden="true">ॐ</div>
+      <h1 class="splash-title">Soul Scripture</h1>
+      <p class="splash-subtitle">Enlighten Yourself</p>
+      <p class="splash-note">Your personal Nepali, Sanskrit &amp; sacred-text library.<br/>Stored privately on this device.</p>
+      <div class="splash-actions">
+        <button id="btn-enter-app" class="btn-splash-primary">Open My Library</button>
+        <button id="btn-skip-login" class="btn-splash-link">Skip login &gt;&gt;</button>
+      </div>
+      <div class="splash-meta">HTML Prototype &bull; Zero server required &bull; Optional free Gemini API</div>
+    </div>
+  </section>
+
+  <!-- Main App Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Top Frosted Minimal Header -->
+    <header class="app-header">
+      <div class="app-header-inner">
+        <button id="header-brand" class="header-brand" type="button" title="Go to Home">
+          <span class="header-mark" aria-hidden="true">ॐ</span>
+          <span class="header-title">Soul Scripture</span>
+        </button>
+        <div class="header-right">
+          <span id="ai-status-pill" class="status-pill status-offline" title="AI Status (click to configure)">
+            <span class="status-dot"></span>
+            <span id="ai-status-text">Offline mode</span>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Scrollable Main Content Area -->
+    <main id="main-content" class="main-content">
+      <!-- Dynamic views rendered here by app.js -->
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="bottom-nav" aria-label="Primary navigation">
+      <div class="bottom-nav-inner">
+        <button class="nav-item active" data-view="home" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/></svg>
+          <span>Home</span>
+        </button>
+        <button class="nav-item" data-view="reads" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 014.5 3H12v17H4.5A2.5 2.5 0 002 22V5.5z"/><path d="M22 5.5A2.5 2.5 0 0019.5 3H12v17h7.5a2.5 2.5 0 012.5 2V5.5z"/></svg>
+          <span>Reads</span>
+        </button>
+        <button class="nav-item" data-view="import" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
+          <span>Import</span>
+        </button>
+        <button class="nav-item" data-view="ask" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-8 8H6l-3 2v-6a8 8 0 1118-4z"/><path d="M8.5 11h7"/><path d="M8.5 14.5h4.5"/></svg>
+          <span>Ask</span>
+        </button>
+        <button class="nav-item" data-view="profile" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0115 0"/></svg>
+          <span>Profile</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Modal Container -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-card" class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title" class="modal-title"></h3>
+        <button id="modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer hidden"></div>
+    </div>
+  </div>
+
+  <!-- App Scripts (ordered cleanly, no bundler needed) -->
+  <script src="js/seed-data.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/parser.js"></script>
+  <script src="js/splitter.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

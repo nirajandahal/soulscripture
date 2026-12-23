@@ -574,6 +574,18 @@
         state.chapterQuery = '';
         state.selectedKandaKey = 'all';
         toast(`Added "${newBook.title}" (${newBook.chapters.length} chapters) to your library!`, 3600);
+        // Optional silent Google Drive backup (original file + library JSON) when connected
+        if (window.SoulDrive && window.SoulDrive.isConnected() && window.SoulDrive.getConfig().autoSync) {
+          (async () => {
+            try {
+              await window.SoulDrive.uploadOriginalBookFile(file);
+              await window.SoulDrive.syncLibraryToDrive();
+              toast(`Synced "${file.name}" to Google Drive`);
+            } catch (err) {
+              toast(`Drive sync skipped: ${err.message}`, 4000);
+            }
+          })();
+        }
         navigate('book', { bookId: id });
       } catch (err) {
         state.readsUploadStatus = '';
@@ -1824,11 +1836,23 @@
         }))
       };
       await window.SoulDB.saveBook(newBook);
+      const srcFile = d.parsed?.sourceFile || null;
       state.books = await window.SoulDB.getAllBooks();
       state.importDraft = null;
       state.showExcludedImport = false;
       state.justImportedBookId = id;
       toast(`Saved "${newBook.title}" with ${newBook.chapters.length} chapters!`);
+      if (window.SoulDrive && window.SoulDrive.isConnected() && window.SoulDrive.getConfig().autoSync) {
+        (async () => {
+          try {
+            if (srcFile) await window.SoulDrive.uploadOriginalBookFile(srcFile);
+            await window.SoulDrive.syncLibraryToDrive();
+            toast('Synced book to Google Drive');
+          } catch (err) {
+            toast(`Drive sync skipped: ${err.message}`, 4000);
+          }
+        })();
+      }
       navigate('book', { bookId: id });
     });
   }
@@ -1841,6 +1865,7 @@
       const parsed = await window.SoulParser.parseFile(file, (p, total) => {
         if (loadTxt) loadTxt.textContent = `Extracting page ${p} of ${total}...`;
       });
+      parsed.sourceFile = file;
       initDraftFromParsed(parsed);
     } catch (err) {
       toast(`Could not read file: ${err.message}`, 4500);
@@ -2102,6 +2127,49 @@
       </div>
 
       <div class="card" style="margin-top: 14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px;">
+          <h2 class="section-title" style="margin:0;">Google Drive Sync</h2>
+          <span class="badge ${window.SoulDrive?.isConnected() ? 'badge-success' : ''}">
+            ${window.SoulDrive?.isConnected() ? 'Connected' : 'Not connected'}
+          </span>
+        </div>
+        <p class="help-text" style="margin-bottom:10px;">
+          Saves your uploaded books &amp; full library backup inside a private <strong>Soul Scripture Library</strong> folder in your own Google Drive (free 15 GB, zero backend). Uses the minimal <code>drive.file</code> permission.
+        </p>
+        ${(() => {
+          const dc = window.SoulDrive ? window.SoulDrive.getConfig() : {};
+          const connected = window.SoulDrive && window.SoulDrive.isConnected();
+          const lastText = dc.lastSyncedAt ? new Date(dc.lastSyncedAt).toLocaleString() : 'Never';
+          return `
+            ${dc.userEmail && connected ? `<div class="help-text" style="margin-bottom:8px; color:var(--text-secondary);">Account: <strong>${esc(dc.userEmail)}</strong> · Last synced: ${esc(lastText)}</div>` : ''}
+            <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary); margin-bottom:12px; cursor:pointer;">
+              <input id="drive-auto-sync" type="checkbox" ${dc.autoSync ? 'checked' : ''} />
+              Auto-backup newly uploaded books &amp; library to Drive
+            </label>
+            <div class="inline-flex-wrap">
+              ${connected ? `
+                <button class="btn btn-primary btn-sm" id="btn-drive-sync" type="button">Backup Library Now</button>
+                <button class="btn btn-soft btn-sm" id="btn-drive-restore" type="button">Restore from Drive</button>
+                <button class="btn btn-sm" id="btn-drive-list" type="button">View Drive Files</button>
+                <button class="btn btn-sm btn-danger" id="btn-drive-disconnect" type="button">Disconnect</button>
+              ` : `
+                <button class="btn btn-primary btn-sm" id="btn-drive-connect" type="button">Connect Google Drive</button>
+              `}
+            </div>
+            <div id="drive-feedback" style="margin-top:10px;"></div>
+            <div id="drive-files-box" class="hidden" style="margin-top:10px;"></div>
+            <details style="margin-top:12px;">
+              <summary class="help-text" style="cursor:pointer; font-weight:600;">Advanced: OAuth Client ID</summary>
+              <div style="display:flex; gap:8px; margin-top:8px;">
+                <input id="drive-client-id" class="input" type="text" value="${esc(dc.clientId || '')}" style="font-size:12.5px;" />
+                <button class="btn btn-sm" id="btn-drive-save-cid" type="button">Save</button>
+              </div>
+            </details>
+          `;
+        })()}
+      </div>
+
+      <div class="card" style="margin-top: 14px;">
         <h2 class="section-title" style="margin-bottom:8px;">Library Backup &amp; Restore</h2>
         <p class="help-text" style="margin-bottom:12px;">
           Export all imported books, chapter splits, cached summaries, and chat histories to a single JSON backup file.
@@ -2217,6 +2285,99 @@
         btn.disabled = false;
         btn.textContent = 'Fetch My Models & Test Key';
       }
+    });
+
+    // Google Drive Sync bindings
+    $('#drive-auto-sync')?.addEventListener('change', (e) => {
+      window.SoulDrive?.saveConfig({ autoSync: e.target.checked });
+      toast(e.target.checked ? 'Auto-backup to Drive enabled' : 'Auto-backup paused');
+    });
+    $('#btn-drive-save-cid')?.addEventListener('click', () => {
+      const cid = ($('#drive-client-id').value || '').trim();
+      if (!cid) return toast('Enter a valid Google OAuth Client ID.');
+      window.SoulDrive?.saveConfig({ clientId: cid });
+      toast('Client ID saved');
+    });
+    $('#btn-drive-connect')?.addEventListener('click', async () => {
+      const fb = $('#drive-feedback');
+      const btn = $('#btn-drive-connect');
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span> Connecting...`;
+      try {
+        const res = await window.SoulDrive.connect();
+        toast(`Connected Google Drive${res.email ? ` (${res.email})` : ''}!`);
+        renderProfile(main);
+      } catch (err) {
+        if (fb) fb.innerHTML = `<div class="alert alert-danger" style="margin:0;">${esc(err.message)}</div>`;
+        btn.disabled = false;
+        btn.textContent = 'Connect Google Drive';
+      }
+    });
+    $('#btn-drive-disconnect')?.addEventListener('click', () => {
+      window.SoulDrive?.disconnect();
+      toast('Disconnected Google Drive');
+      renderProfile(main);
+    });
+    $('#btn-drive-sync')?.addEventListener('click', async () => {
+      const fb = $('#drive-feedback');
+      const btn = $('#btn-drive-sync');
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span> Syncing...`;
+      try {
+        const res = await window.SoulDrive.syncLibraryToDrive();
+        toast(`Backed up ${res.bookCount} book(s) to Google Drive!`);
+        renderProfile(main);
+        $('#drive-feedback').innerHTML = `<div class="alert alert-success" style="margin:0;">Synced ${res.bookCount} book(s) to <strong>Soul Scripture Library</strong> in Google Drive.</div>`;
+      } catch (err) {
+        if (fb) fb.innerHTML = `<div class="alert alert-danger" style="margin:0;">${esc(err.message)}</div>`;
+        btn.disabled = false;
+        btn.textContent = 'Backup Library Now';
+      }
+    });
+    $('#btn-drive-restore')?.addEventListener('click', async () => {
+      const fb = $('#drive-feedback');
+      const btn = $('#btn-drive-restore');
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner spinner-dark"></span> Restoring...`;
+      try {
+        const count = await window.SoulDrive.restoreLibraryFromDrive();
+        state.books = await window.SoulDB.getAllBooks();
+        toast(`Restored ${count} book(s) from Google Drive!`);
+        if (fb) fb.innerHTML = `<div class="alert alert-success" style="margin:0;">Restored ${count} book(s) from Google Drive.</div>`;
+      } catch (err) {
+        if (fb) fb.innerHTML = `<div class="alert alert-danger" style="margin:0;">${esc(err.message)}</div>`;
+      }
+      btn.disabled = false;
+      btn.textContent = 'Restore from Drive';
+    });
+    $('#btn-drive-list')?.addEventListener('click', async () => {
+      const box = $('#drive-files-box');
+      const btn = $('#btn-drive-list');
+      btn.disabled = true;
+      btn.textContent = 'Loading...';
+      try {
+        const files = await window.SoulDrive.listDriveFiles();
+        box.classList.remove('hidden');
+        box.innerHTML = files.length
+          ? `<div style="border:1px solid var(--border); border-radius:10px; overflow:hidden;">
+              ${files.map((f) => {
+                const kb = f.size ? `${Math.max(1, Math.round(Number(f.size) / 1024))} KB` : '';
+                return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--border); font-size:12.5px;">
+                  <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(f.name)}</span>
+                  <span style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                    <span class="help-text" style="margin:0;">${esc(kb)}</span>
+                    ${f.webViewLink ? `<a href="${esc(f.webViewLink)}" target="_blank" rel="noopener" style="color:var(--brand); font-weight:700; text-decoration:none;">Open ↗</a>` : ''}
+                  </span>
+                </div>`;
+              }).join('')}
+            </div>`
+          : `<div class="help-text">No files stored in your Soul Scripture Library folder yet.</div>`;
+      } catch (err) {
+        box.classList.remove('hidden');
+        box.innerHTML = `<div class="alert alert-danger" style="margin:0;">${esc(err.message)}</div>`;
+      }
+      btn.disabled = false;
+      btn.textContent = 'View Drive Files';
     });
 
     $('#btn-export-backup')?.addEventListener('click', async () => {

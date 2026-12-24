@@ -26,6 +26,8 @@
     readerSearchScope: 'chapter', // 'chapter' | 'book'
     readerSearchQuery: '',
     readerSearchActiveHit: 0,
+    readerReturnView: null,   // 'ask' when jumped from a citation chip inside Ask
+    fromSplashPreview: false, // true when opened via Profile -> View Welcome Screen
     chatMessages: [],
     chatBusy: false,
     askScopeChapter: 'all',  // 'all' or numeric chapter index string
@@ -299,34 +301,52 @@
     return 'English';
   }
 
+  function countWords(text) {
+    const trimmed = String(text || '').trim();
+    return trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
+  }
+
   function applyAppTheme() {
     const theme = window.SoulAI.getSettings().appTheme || 'light';
     document.body.setAttribute('data-theme', theme);
+    const metaTheme = document.getElementById('meta-theme-color');
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#111214' : '#f7f7f5');
   }
 
   function renderBookCard(book) {
     const chCount = book.chapters ? book.chapters.length : 0;
-    const progressPct = chCount > 0 ? Math.round((((book.lastChapterIndex || 0) + 1) / chCount) * 100) : 0;
+    const isStarted = Boolean(book.hasStarted || (book.visitedChapters && book.visitedChapters.length) || (book.lastChapterIndex || 0) > 0);
+    const visitedCount = Array.isArray(book.visitedChapters) ? book.visitedChapters.length : (isStarted ? Math.min(chCount, (book.lastChapterIndex || 0) + 1) : 0);
+    const progressPct = chCount > 0 ? Math.round((visitedCount / chCount) * 100) : 0;
+    const statusLabel = progressPct > 0 ? `${progressPct}%` : 'Unread';
     return `
       <div class="book-card-wrap">
-        <button class="book-del-btn" data-delete-book="${esc(book.id)}" type="button" title="Remove book & clear its history" aria-label="Remove ${esc(book.title)}">🗑</button>
+        <button class="book-del-btn" data-delete-book="${esc(book.id)}" type="button" title="Remove book" aria-label="Remove book">🗑</button>
         <button class="book-card" data-open-book="${esc(book.id)}" type="button">
           <div class="book-cover" style="background: ${esc(book.coverGradient || COVER_GRADIENTS[0])}">
             <div class="book-cover-om">${esc(book.coverMark || 'ॐ')}</div>
             <div class="book-cover-title">${esc(book.title)}</div>
-            <span class="book-cover-lang">${esc(langBadgeText(book.language))}</span>
+            <span class="book-cover-lang">${esc(langBadgeText(book.language))}${book.isBookmarked ? ' · ★' : ''}</span>
           </div>
           <div class="book-meta">
             <div class="book-meta-title">${esc(book.title)}</div>
             <div class="book-meta-sub">
               <span>${chCount} ${chCount === 1 ? 'chapter' : 'chapters'}</span>
-              <span>${book.isBookmarked ? '★ Saved' : `${progressPct}%`}</span>
+              <span>${statusLabel}</span>
             </div>
             <div class="progress-bar"><div class="progress-fill" style="width:${progressPct}%"></div></div>
           </div>
         </button>
       </div>
     `;
+  }
+
+  function markChapterVisited(book, idx) {
+    book.hasStarted = true;
+    book.lastChapterIndex = idx;
+    book.lastOpenedAt = Date.now();
+    if (!Array.isArray(book.visitedChapters)) book.visitedChapters = [];
+    if (!book.visitedChapters.includes(idx)) book.visitedChapters.push(idx);
   }
 
   function confirmDeleteBook(book, afterView = null) {
@@ -340,8 +360,18 @@
     $('#db-cancel')?.addEventListener('click', closeModal);
     $('#db-confirm')?.addEventListener('click', async () => {
       await window.SoulDB.deleteBook(book.id);
+      delete state.chapterQueriesByBook[book.id];
+      delete state.kandaKeysByBook[book.id];
+      delete state.askScopesByBook[book.id];
+      delete state.scrollPositions[`book:${book.id}`];
+      Object.keys(state.scrollPositions).forEach((k) => {
+        if (k.startsWith(`reader:${book.id}:`)) delete state.scrollPositions[k];
+      });
+      if (state.smartFindResults?.bookId === book.id) state.smartFindResults = null;
       if (state.activeBookId === book.id) {
         state.activeBookId = null;
+        state.chapterQuery = '';
+        state.selectedKandaKey = 'all';
         state.chatMessages = [];
         state.askScopeChapter = 'all';
       }
@@ -349,6 +379,7 @@
       state.history = state.history.filter((h) => h.activeBookId !== book.id);
       state.books = await window.SoulDB.getAllBooks();
       if (!state.activeBookId && state.books.length) state.activeBookId = state.books[0].id;
+      persistNavState();
       closeModal();
       toast('Removed book, summaries & chat history');
       if (afterView) {
@@ -440,7 +471,8 @@
       ` : ''}
 
       <div class="inline-flex-wrap" style="margin-bottom: 6px;">
-        <button class="btn btn-soft" id="home-go-import" type="button" style="flex:1;">+ Import Nepali / Sanskrit Book</button>
+        <input id="home-file-input" type="file" accept=".pdf,.epub,.docx,.txt,.md" hidden />
+        <button class="btn btn-soft" id="home-go-import" type="button" style="flex:1;">+ Import Book</button>
         <button class="btn" id="home-go-ask" type="button">Ask a Book</button>
       </div>
 
@@ -457,23 +489,119 @@
       state.dailyVerseIndex = (state.dailyVerseIndex + 1) % window.DAILY_VERSES.length;
       renderHome(main);
     });
-    $('#btn-continue-read')?.addEventListener('click', () => {
+    $('#btn-continue-read')?.addEventListener('click', async () => {
+      markChapterVisited(continueBook, continueBook.lastChapterIndex || 0);
+      await window.SoulDB.saveBook(continueBook);
+      state.readerReturnView = null;
       navigate('reader', { bookId: continueBook.id, chapterIndex: continueBook.lastChapterIndex || 0 });
     });
-    $('#home-go-import')?.addEventListener('click', () => navigate('import'));
-    $('#home-go-ask')?.addEventListener('click', () => navigate('ask', { bookId: continueBook?.id || null }));
+    $('#home-go-import')?.addEventListener('click', () => $('#home-file-input')?.click());
+    $('#home-file-input')?.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) directUploadAndOpen(file);
+    });
+    $('#home-go-ask')?.addEventListener('click', () => openAskForBook(continueBook?.id || null));
     $('#home-see-all')?.addEventListener('click', () => navigate('reads'));
     bindBookCards(main);
   }
 
+  async function directUploadAndOpen(file) {
+    if (!file) return;
+    state.readsUploadStatus = `Reading "${file.name}"...`;
+    if (state.view !== 'reads') navigate('reads');
+    else renderReads($('#main-content'));
+    try {
+      const parsed = await window.SoulParser.parseFile(file, (p, total) => {
+        state.readsUploadStatus = `Extracting page ${p} of ${total} from "${file.name}"...`;
+        const el = $('#reads-upload-status-text');
+        if (el) el.textContent = state.readsUploadStatus;
+      });
+      state.readsUploadStatus = '';
+
+      if (parsed.isScanned || parsed.isLegacyFont) {
+        parsed.sourceFile = file;
+        initDraftFromParsed(parsed);
+        navigate('import');
+        toast(parsed.isScanned ? 'Scanned PDF — run Vision OCR to extract text' : 'Legacy Nepali font detected — check encoding preview', 4000);
+        return;
+      }
+
+      const split = window.SoulSplitter.autoSplit(parsed, undefined, parsed.language);
+      const kept = split.chapters.filter((c) => c.included !== false);
+      const excluded = split.chapters.filter((c) => c.included === false);
+      const finalChapters = kept.length ? kept : split.chapters;
+      const id = `book-${Date.now()}`;
+      const newBook = {
+        id,
+        title: parsed.title || file.name.replace(/\.[^.]+$/, ''),
+        author: '',
+        language: parsed.language,
+        coverGradient: COVER_GRADIENTS[state.books.length % COVER_GRADIENTS.length],
+        coverMark: getCoverMark(parsed.title, parsed.language),
+        description: `Imported ${parsed.format.toUpperCase()} (${finalChapters.length} chapters).`,
+        source: 'imported',
+        isBookmarked: false,
+        hasStarted: false,
+        visitedChapters: [],
+        createdAt: Date.now(),
+        lastOpenedAt: Date.now(),
+        lastChapterIndex: 0,
+        excludedCount: excluded.length,
+        chapters: finalChapters.map((c, idx) => ({
+          index: idx,
+          title: (c.title || '').trim() || `Chapter ${idx + 1}`,
+          level: c.level || window.SoulSplitter.detectHierarchyLevel(c.title),
+          content: c.content
+        }))
+      };
+      await window.SoulDB.saveBook(newBook);
+      state.books = await window.SoulDB.getAllBooks();
+      state.justImportedBookId = id;
+      state.chapterQuery = '';
+      state.selectedKandaKey = 'all';
+      toast(`Added "${newBook.title}" (${newBook.chapters.length} chapters)!`, 3600);
+      if (window.SoulDrive) window.SoulDrive.silentBackupBook(file);
+      navigate('book', { bookId: id });
+    } catch (err) {
+      state.readsUploadStatus = '';
+      toast(`Could not read file: ${err.message}`, 4500);
+      renderReads($('#main-content'));
+    }
+  }
+
   function renderReads(main) {
-    const q = state.readsQuery.trim().toLowerCase();
-    const filtered = state.books.filter((b) => {
-      if (state.readsFilter === 'bookmarked' && !b.isBookmarked) return false;
-      if (['sanskrit', 'nepali', 'hindi', 'english'].includes(state.readsFilter) && b.language !== state.readsFilter) return false;
-      if (!q) return true;
-      return `${b.title} ${b.author || ''} ${b.description || ''}`.toLowerCase().includes(q);
-    });
+    const buildReadsResultsHtml = () => {
+      const q = state.readsQuery.trim().toLowerCase();
+      const filtered = state.books.filter((b) => {
+        if (state.readsFilter === 'bookmarked' && !b.isBookmarked) return false;
+        if (['sanskrit', 'nepali', 'hindi', 'english'].includes(state.readsFilter) && b.language !== state.readsFilter) return false;
+        if (!q) return true;
+        return `${b.title} ${b.author || ''} ${b.description || ''}`.toLowerCase().includes(q);
+      });
+      if (filtered.length) return `<div class="book-grid">${filtered.map(renderBookCard).join('')}</div>`;
+      const hasActiveFilter = Boolean(q || state.readsFilter !== 'all');
+      return `<div class="empty-state">
+        <div class="empty-state-icon">📚</div>
+        <div>${hasActiveFilter ? 'No books match your current search or filter.' : 'Your library is empty yet.'}</div>
+        <div class="inline-flex-wrap" style="justify-content:center; margin-top:12px;">
+          ${hasActiveFilter ? `<button class="btn btn-soft btn-sm" id="btn-reset-reads-filter" type="button">Show all books</button>` : ''}
+          <button class="btn ${hasActiveFilter ? '' : 'btn-primary'} btn-sm" id="empty-import-btn" type="button">Upload PDF / EPUB / DOCX</button>
+        </div>
+      </div>`;
+    };
+
+    const bindReadsResults = () => {
+      const box = $('#reads-results-container');
+      if (!box) return;
+      bindBookCards(box);
+      $('#empty-import-btn')?.addEventListener('click', () => $('#reads-file-input')?.click());
+      $('#btn-reset-reads-filter')?.addEventListener('click', () => {
+        state.readsQuery = '';
+        state.readsFilter = 'all';
+        persistNavState();
+        renderReads(main);
+      });
+    };
 
     main.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
@@ -491,7 +619,7 @@
       ${state.readsUploadStatus ? `
         <div class="alert alert-info" style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
           <span class="spinner spinner-dark"></span>
-          <span>${esc(state.readsUploadStatus)}</span>
+          <span id="reads-upload-status-text">${esc(state.readsUploadStatus)}</span>
         </div>
       ` : ''}
 
@@ -505,100 +633,39 @@
         `).join('')}
       </div>
 
-      ${filtered.length
-        ? `<div class="book-grid">${filtered.map(renderBookCard).join('')}</div>`
-        : `<div class="empty-state">
-            <div class="empty-state-icon">📚</div>
-            <div>No books match this filter yet.</div>
-            <button class="btn btn-soft btn-sm" style="margin-top:12px;" id="empty-import-btn" type="button">Upload PDF / EPUB / DOCX</button>
-          </div>`
-      }
+      <div id="reads-results-container">${buildReadsResultsHtml()}</div>
     `;
 
-    // Direct upload right inside Reads — auto-saves and opens the book immediately!
-    const triggerDirectUpload = () => $('#reads-file-input')?.click();
-    $('#reads-add-book')?.addEventListener('click', triggerDirectUpload);
-    $('#empty-import-btn')?.addEventListener('click', triggerDirectUpload);
+    $('#reads-add-book')?.addEventListener('click', () => $('#reads-file-input')?.click());
     $('#reads-paste-tool')?.addEventListener('click', () => navigate('import'));
-
-    $('#reads-file-input')?.addEventListener('change', async (e) => {
+    $('#reads-file-input')?.addEventListener('change', (e) => {
       const file = e.target.files[0];
-      if (!file) return;
-      state.readsUploadStatus = `Reading "${file.name}"...`;
-      renderReads(main);
-      try {
-        const parsed = await window.SoulParser.parseFile(file, (p, total) => {
-          state.readsUploadStatus = `Extracting page ${p} of ${total} from "${file.name}"...`;
-          renderReads(main);
-        });
-        state.readsUploadStatus = '';
-
-        // If scanned PDF or legacy Preeti font, smoothly hand off to Import review screen for OCR/encoding
-        if (parsed.isScanned || parsed.isLegacyFont) {
-          initDraftFromParsed(parsed);
-          navigate('import');
-          toast(parsed.isScanned ? 'Scanned PDF — run Vision OCR to extract text' : 'Legacy Nepali font detected — check encoding preview', 4000);
-          return;
-        }
-
-        // Standard digital book: auto-split, auto-save straight to library, and open immediately!
-        const split = window.SoulSplitter.autoSplit(parsed, undefined, parsed.language);
-        const kept = split.chapters.filter((c) => c.included !== false);
-        const excluded = split.chapters.filter((c) => c.included === false);
-        const finalChapters = kept.length ? kept : split.chapters;
-        const id = `book-${Date.now()}`;
-        const newBook = {
-          id,
-          title: parsed.title || file.name.replace(/\.[^.]+$/, ''),
-          author: 'Personal Library',
-          language: parsed.language,
-          coverGradient: COVER_GRADIENTS[state.books.length % COVER_GRADIENTS.length],
-          coverMark: getCoverMark(parsed.title, parsed.language),
-          description: `Imported ${parsed.format.toUpperCase()} (${finalChapters.length} chapters).`,
-          source: 'imported',
-          isBookmarked: false,
-          createdAt: Date.now(),
-          lastOpenedAt: Date.now(),
-          lastChapterIndex: 0,
-          excludedCount: excluded.length,
-          chapters: finalChapters.map((c, idx) => ({
-            index: idx,
-            title: (c.title || '').trim() || `Chapter ${idx + 1}`,
-            level: c.level || window.SoulSplitter.detectHierarchyLevel(c.title),
-            content: c.content
-          }))
-        };
-        await window.SoulDB.saveBook(newBook);
-        state.books = await window.SoulDB.getAllBooks();
-        state.justImportedBookId = id;
-        state.chapterQuery = '';
-        state.selectedKandaKey = 'all';
-        toast(`Added "${newBook.title}" (${newBook.chapters.length} chapters) to your library!`, 3600);
-        // Silent fire-and-forget Drive backup (no popup, no spinner, no errors if offline)
-        if (window.SoulDrive) window.SoulDrive.silentBackupBook(file);
-        navigate('book', { bookId: id });
-      } catch (err) {
-        state.readsUploadStatus = '';
-        toast(`Could not read file: ${err.message}`, 4500);
-        renderReads(main);
-      }
+      if (file) directUploadAndOpen(file);
     });
 
+    // IME-safe search: update ONLY the results container, never destroy the input while typing!
     $('#reads-search')?.addEventListener('input', (e) => {
       state.readsQuery = e.target.value;
       persistNavState();
-      renderReads(main);
-      const inp = $('#reads-search');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      const box = $('#reads-results-container');
+      if (box) {
+        box.innerHTML = buildReadsResultsHtml();
+        bindReadsResults();
+      }
     });
     main.querySelectorAll('[data-filter]').forEach((chip) => {
       chip.addEventListener('click', () => {
         state.readsFilter = chip.dataset.filter;
         persistNavState();
-        renderReads(main);
+        main.querySelectorAll('[data-filter]').forEach((c) => c.classList.toggle('active', c.dataset.filter === state.readsFilter));
+        const box = $('#reads-results-container');
+        if (box) {
+          box.innerHTML = buildReadsResultsHtml();
+          bindReadsResults();
+        }
       });
     });
-    bindBookCards(main);
+    bindReadsResults();
   }
 
   function bindBookCards(container) {
@@ -610,8 +677,9 @@
           book.lastOpenedAt = Date.now();
           await window.SoulDB.saveBook(book);
         }
-        state.chapterQuery = '';
-        state.selectedKandaKey = 'all';
+        // Preserve per-book saved search query & Kanda selection!
+        state.chapterQuery = state.chapterQueriesByBook[id] || '';
+        state.selectedKandaKey = state.kandaKeysByBook[id] || 'all';
         navigate('book', { bookId: id });
       });
     });
@@ -656,7 +724,7 @@
               ${q && hits > 0 ? `<span class="badge badge-brand">${hits} ${hits === 1 ? 'match' : 'matches'}</span>` : ''}
               ${ch.summary ? '<span class="badge badge-success">Summarized</span>' : ''}
               ${ch.englishTranslation ? '<span class="badge badge-brand">EN</span>' : ''}
-              ${book.lastChapterIndex === ch.index ? '<span class="badge badge-brand">Last read</span>' : ''}
+              ${book.hasStarted && book.lastChapterIndex === ch.index ? '<span class="badge badge-brand">Last read</span>' : ''}
             </span>
           </div>
           ${q
@@ -664,7 +732,7 @@
             : `<p class="chapter-row-snippet">${esc((ch.content || '').replace(/\s+/g, ' ').slice(0, 190))}</p>`}
         </button>
         <div class="chapter-row-footer">
-          <span class="help-text" style="margin:0;">${window.SoulSplitter.levelLabel(level)} ${ch.index + 1} · ~${Math.max(1, Math.round((ch.content || '').length / 6))} words</span>
+          <span class="help-text" style="margin:0;">${window.SoulSplitter.levelLabel(level)} ${ch.index + 1} · ${countWords(ch.content)} words</span>
           <div class="inline-flex-wrap" style="gap:6px;">
             <button class="btn btn-sm" data-open-chapter="${ch.index}" type="button">Read</button>
             <button class="btn btn-soft btn-sm" data-summarize-chapter="${ch.index}" type="button">${ch.summary ? 'View Summary' : '✨ Summarize'}</button>
@@ -750,11 +818,11 @@
         <div class="book-header-info">
           <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
             <span class="badge badge-brand">${esc(langBadgeText(book.language))}</span>
-            <span class="badge">${book.chapters.length} ${hasKandas ? 'sections' : 'chapters'}</span>
+            <span class="badge">${book.chapters.length} ${hasKandas ? 'sections' : (book.chapters.length === 1 ? 'chapter' : 'chapters')}</span>
             ${book.source === 'imported' ? '<span class="badge badge-success">Imported</span>' : '<span class="badge">Sample</span>'}
           </div>
           <h1 class="book-header-title">${esc(book.title)}</h1>
-          <p class="book-header-sub">Select a chapter to read, or tap <strong>Ask this book</strong> below.</p>
+          <p class="book-header-sub">Select a chapter to read, summarize, or tap <strong>Ask this book</strong>.</p>
         </div>
         <div class="book-thumb" style="background: ${esc(book.coverGradient || COVER_GRADIENTS[0])}">
           <div class="book-cover-om">${esc(book.coverMark || 'ॐ')}</div>
@@ -763,13 +831,14 @@
       </div>
 
       <div class="inline-flex-wrap" style="margin-bottom: 14px;">
+        <button class="btn btn-primary btn-sm" id="btn-ask-book-top" type="button">💬 Ask this book</button>
         <button class="btn btn-soft btn-sm" id="btn-book-summary" type="button">
-          ${book.bookSummary ? (state.showBookSummaryInline ? 'Hide Book Summary' : 'View Book Summary') : 'Summarize Whole Book'}
+          ${book.bookSummary ? (state.showBookSummaryInline ? 'Hide Summary' : 'Book Summary') : 'Summarize Book'}
         </button>
         <button class="btn btn-sm" id="btn-bookmark-book" type="button">
-          ${book.isBookmarked ? '★ Bookmarked' : '☆ Bookmark'}
+          ${book.isBookmarked ? '★ Saved' : '☆ Save'}
         </button>
-        <button class="btn btn-sm" id="btn-edit-book-meta" type="button">Edit Details</button>
+        <button class="btn btn-sm" id="btn-edit-book-meta" type="button">Edit</button>
         <button class="btn btn-sm btn-danger" id="btn-delete-book" type="button">Delete</button>
       </div>
 
@@ -777,10 +846,7 @@
         <div id="book-summary-inline" class="reader-summary-box" style="margin-top:0;">
           <div class="reader-summary-head">
             <span>Whole Book Summary (Cached)</span>
-            <div style="display:flex; gap:10px;">
-              <button class="link-btn" id="btn-regen-book-summary" type="button" style="padding:0;font-size:11.5px;">Regenerate</button>
-              <button class="link-btn" id="btn-hide-book-summary" type="button" style="padding:0;font-size:11.5px;color:var(--text-muted);">Hide</button>
-            </div>
+            <button class="link-btn" id="btn-regen-book-summary" type="button" style="padding:0;font-size:11.5px;">Regenerate</button>
           </div>
           <div class="formatted-text">${formatRichText(book.bookSummary)}</div>
         </div>
@@ -788,7 +854,9 @@
 
       ${state.justImportedBookId === book.id ? `
         <div class="alert alert-success" style="margin-bottom:14px;">
-          <strong>Book saved with ${book.chapters.length} chapters!</strong> Tap <strong>Read</strong> or <strong>✨ Summarize</strong> on any chapter below to try it out right away.
+          <strong>Book saved with ${book.chapters.length} ${book.chapters.length === 1 ? 'chapter' : 'chapters'}!</strong>
+          ${book.excludedCount ? ` (${book.excludedCount} non-chapter ${book.excludedCount === 1 ? 'section' : 'sections'} filtered out.)` : ''}
+          Tap <strong>Read</strong> or <strong>✨ Summarize</strong> below.
         </div>
       ` : ''}
 
@@ -853,17 +921,10 @@
       <div class="chapter-list">
         ${listHtml}
       </div>
-
-      <div class="fab-bar">
-        <button class="fab-btn" id="fab-ask-book" type="button">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a8 8 0 01-8 8H6l-3 2v-6a8 8 0 1118-4z"/></svg>
-          Read whole book / Ask
-        </button>
-      </div>
     `;
 
     $('#book-back')?.addEventListener('click', () => navigate('reads', { restoreScroll: true }));
-    $('#fab-ask-book')?.addEventListener('click', () => openAskForBook(book.id));
+    $('#btn-ask-book-top')?.addEventListener('click', () => openAskForBook(book.id));
     $('#kanda-select')?.addEventListener('change', (e) => {
       state.selectedKandaKey = e.target.value;
       if (state.activeBookId) state.kandaKeysByBook[state.activeBookId] = state.selectedKandaKey;
@@ -931,11 +992,13 @@
     main.querySelectorAll('[data-open-chapter]').forEach((row) => {
       row.addEventListener('click', async () => {
         const idx = Number(row.dataset.openChapter);
-        book.lastChapterIndex = idx;
-        book.lastOpenedAt = Date.now();
+        markChapterVisited(book, idx);
         await window.SoulDB.saveBook(book);
         state.justImportedBookId = null;
         state.autoSummarizeOnOpen = false;
+        state.readerReturnView = null;
+        state.readerShowEnglish = false;
+        state.readerEnglishOnly = false;
         state.readerSummaryTab = 'summary';
         if (state.chapterQuery.trim()) {
           state.readerSearchOpen = true;
@@ -952,11 +1015,13 @@
     main.querySelectorAll('[data-summarize-chapter]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const idx = Number(btn.dataset.summarizeChapter);
-        book.lastChapterIndex = idx;
-        book.lastOpenedAt = Date.now();
+        markChapterVisited(book, idx);
         await window.SoulDB.saveBook(book);
         state.justImportedBookId = null;
         state.autoSummarizeOnOpen = true;
+        state.readerReturnView = null;
+        state.readerShowEnglish = false;
+        state.readerEnglishOnly = false;
         state.readerSummaryTab = 'summary';
         state.readerSearchOpen = false;
         navigate('reader', { bookId: book.id, chapterIndex: idx });
@@ -1050,7 +1115,11 @@
         : null;
 
     const rsQuery = state.readerSearchQuery.trim();
-    const chLevel = getChapterLevel(ch);
+    const normLevels = window.SoulSplitter.normalizeBookHierarchy(
+      book.chapters.map((c) => ({ ...c })),
+      book.language
+    );
+    const chLevel = normLevels[idx]?.level || 'chapter';
     const chHitCount = rsQuery ? countMatches(ch.content, rsQuery) : 0;
     const bookSearchResults = (state.readerSearchOpen && state.readerSearchScope === 'book' && rsQuery)
       ? book.chapters
@@ -1066,14 +1135,15 @@
       ? highlightText(ch.content, rsQuery)
       : esc(ch.content);
 
-    const wordCount = Math.max(1, (ch.content || '').trim().split(/\s+/).filter(Boolean).length);
+    const backLabel = state.readerReturnView === 'ask' ? '← Back to Ask' : `← Back to ${book.title}`;
+    const wordCount = countWords(ch.content);
     const readMins = Math.max(1, Math.round(wordCount / 180));
     const progressPct = Math.round(((idx + 1) / book.chapters.length) * 100);
     const prevCh = idx > 0 ? book.chapters[idx - 1] : null;
     const nextCh = idx < book.chapters.length - 1 ? book.chapters[idx + 1] : null;
 
     main.innerHTML = `
-      <button class="go-back" id="reader-back" type="button">← Back to ${esc(book.title)}</button>
+      <button class="go-back" id="reader-back" type="button">${esc(backLabel)}</button>
 
       <article class="reader-shell theme-${esc(settings.readerTheme)}">
         <div class="reader-progress-track" aria-hidden="true">
@@ -1085,7 +1155,6 @@
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="reader-eyebrow">${esc(window.SoulSplitter.levelLabel(chLevel))} ${idx + 1} of ${book.chapters.length}</span>
               ${chLevel === 'kanda' ? '<span class="badge badge-kanda">Kanda / Part</span>' : ''}
-              ${chLevel === 'subchapter' ? '<span class="badge badge-subchapter">Sub-chapter</span>' : ''}
             </div>
             <div class="reader-tool-group">
               <button class="reader-tool-btn ${state.readerSearchOpen ? 'active' : ''}" id="r-search-toggle" type="button" title="Search in chapter or whole book">🔍</button>
@@ -1147,13 +1216,13 @@
           </div>
 
           <div class="reader-ai-bar">
-            <button class="btn btn-primary btn-sm" id="btn-ch-summarize" type="button">✨ Summary</button>
+            <button class="btn ${activeBox?.type === 'summary' ? 'btn-primary' : ''} btn-sm" id="btn-ch-summarize" type="button">✨ Summary</button>
             ${isNonEnglish ? `
-              <button class="btn btn-soft btn-sm" id="btn-ch-translate-en" type="button">
+              <button class="btn ${showEnBox ? 'btn-primary' : 'btn-soft'} btn-sm" id="btn-ch-translate-en" type="button">
                 ${ch.englishTranslation ? '🌐 English' : '🌐 Convert to English'}
               </button>
             ` : ''}
-            <button class="btn btn-sm" id="btn-ch-explain" type="button">Explain</button>
+            <button class="btn ${activeBox?.type === 'explain' ? 'btn-primary' : ''} btn-sm" id="btn-ch-explain" type="button">Explain</button>
             <button class="btn btn-sm" id="btn-ch-ask" type="button">💬 Ask Ch. ${idx + 1}</button>
           </div>
 
@@ -1219,8 +1288,15 @@
       requestAnimationFrame(() => focusActiveHit(true));
     }
 
-    // Restore exact previous scroll position in the chapter list when clicking Back!
-    $('#reader-back')?.addEventListener('click', () => navigate('book', { bookId: book.id, restoreScroll: true }));
+    // Return directly to Ask if user jumped here from a citation chip; otherwise restore exact Book scroll position
+    $('#reader-back')?.addEventListener('click', () => {
+      if (state.readerReturnView === 'ask') {
+        state.readerReturnView = null;
+        openAskForBook(book.id, state.askScopesByBook[book.id] || 'all');
+      } else {
+        navigate('book', { bookId: book.id, restoreScroll: true });
+      }
+    });
     $('#fab-reader-ask')?.addEventListener('click', () => openAskForBook(book.id, idx));
     $('#btn-ch-ask')?.addEventListener('click', () => openAskForBook(book.id, idx));
 
@@ -1293,11 +1369,14 @@
     });
 
     const goChapter = async (targetIdx) => {
-      book.lastChapterIndex = targetIdx;
-      book.lastOpenedAt = Date.now();
+      markChapterVisited(book, targetIdx);
       await window.SoulDB.saveBook(book);
       state.activeChapterIndex = targetIdx;
       state.readerSummaryTab = 'summary';
+      state.readerShowEnglish = false;
+      state.readerEnglishOnly = false;
+      state.readerReturnView = null;
+      persistNavState();
       renderReader(main);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -1306,7 +1385,8 @@
 
     const runSummarize = async (force = false) => {
       if (ch.summary && !force) {
-        state.readerSummaryTab = 'summary';
+        state.readerSummaryTab = state.readerSummaryTab === 'summary' ? 'none' : 'summary';
+        persistNavState();
         renderReader(main);
         return;
       }
@@ -1316,7 +1396,8 @@
         ch.summary = await window.SoulAI.summarizeChapter(book, ch);
         await window.SoulDB.saveBook(book);
         state.readerSummaryTab = 'summary';
-        toast('Chapter summary saved locally!');
+        persistNavState();
+        toast(window.SoulAI.hasKey() ? 'Chapter summary saved locally!' : 'Offline preview generated (add Gemini key in Profile for full AI summary).');
       } catch (err) {
         toast(`Error: ${err.message}`, 4500);
       }
@@ -1324,8 +1405,9 @@
     };
 
     const runExplain = async (force = false) => {
-      if (ch.explanation && !force) {
-        state.readerSummaryTab = 'explain';
+      if (ch.explanation && !force && !window.SoulAI.isOfflinePlaceholder(ch.explanation)) {
+        state.readerSummaryTab = state.readerSummaryTab === 'explain' ? 'none' : 'explain';
+        persistNavState();
         renderReader(main);
         return;
       }
@@ -1335,9 +1417,10 @@
         ch.explanation = await window.SoulAI.explainSimply(book, ch);
         await window.SoulDB.saveBook(book);
         state.readerSummaryTab = 'explain';
+        persistNavState();
         toast('Explanation saved locally!');
       } catch (err) {
-        toast(`Error: ${err.message}`, 4500);
+        toast(err.message, 4500);
       }
       renderReader(main);
     };
@@ -1386,11 +1469,21 @@
       `, `<button class="btn btn-sm" id="ec-cancel">Cancel</button><button class="btn btn-primary btn-sm" id="ec-save">Save</button>`);
       $('#ec-cancel')?.addEventListener('click', closeModal);
       $('#ec-save')?.addEventListener('click', async () => {
-        ch.title = $('#ec-title').value.trim() || ch.title;
-        ch.content = $('#ec-body').value.trim();
+        const nextTitle = $('#ec-title').value.trim() || ch.title;
+        const nextBody = $('#ec-body').value.trim();
+        const textChanged = nextBody !== ch.content;
+        ch.title = nextTitle;
+        ch.content = nextBody;
+        if (textChanged && (ch.summary || ch.explanation || ch.englishTranslation)) {
+          delete ch.summary;
+          delete ch.explanation;
+          delete ch.englishTranslation;
+          state.readerShowEnglish = false;
+          state.readerEnglishOnly = false;
+        }
         await window.SoulDB.saveBook(book);
         closeModal();
-        toast('Chapter updated');
+        toast(textChanged ? 'Chapter updated (cached AI notes cleared)' : 'Chapter updated');
         renderReader(main);
       });
     });
@@ -1482,12 +1575,18 @@
         </div>
       ` : ''}
 
-      ${excludedList.length ? `
+      ${excludedList.length ? (() => {
+        const manualOnly = excludedList.every(({ c }) => c.excludeReason === 'Excluded manually');
+        const label = manualOnly
+          ? `Excluded <strong>${excludedList.length}</strong> ${excludedList.length === 1 ? 'section' : 'sections'}.`
+          : `Filtered out <strong>${excludedList.length}</strong> non-chapter ${excludedList.length === 1 ? 'section' : 'sections'} (bibliography, reviews, copyright, etc.).`;
+        return `
         <div class="alert alert-info" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-          <span>Filtered out <strong>${excludedList.length}</strong> non-chapter ${excludedList.length === 1 ? 'section' : 'sections'} (bibliography, reviews, copyright, etc.).</span>
+          <span>${label}</span>
           <button class="btn btn-sm btn-soft" id="btn-toggle-excluded" type="button">${state.showExcludedImport ? 'Hide excluded' : `Show excluded (${excludedList.length})`}</button>
-        </div>
-        ${state.showExcludedImport ? `
+        </div>`;
+      })() : ''}
+        ${excludedList.length && state.showExcludedImport ? `
           <div style="margin-bottom:14px;">
             ${excludedList.map(({ c, idx }) => `
               <div class="excluded-section-item">
@@ -1500,7 +1599,6 @@
             `).join('')}
           </div>
         ` : ''}
-      ` : ''}
 
       <div>
         ${includedList.map(({ c: ch, idx: i }, pos) => {
@@ -1807,16 +1905,19 @@
       const newBook = {
         id,
         title: d.title.trim() || 'Untitled Book',
-        author: d.author.trim() || 'Personal Library',
+        author: d.author.trim(),
         language: d.language,
         coverGradient: COVER_GRADIENTS[state.books.length % COVER_GRADIENTS.length],
         coverMark: getCoverMark(d.title, d.language),
         description: `Imported ${d.parsed.format.toUpperCase()} (${kept.length} chapters).`,
         source: 'imported',
         isBookmarked: false,
+        hasStarted: false,
+        visitedChapters: [],
         createdAt: Date.now(),
         lastOpenedAt: Date.now(),
         lastChapterIndex: 0,
+        excludedCount: d.chapters.filter((c) => c.included === false).length,
         chapters: window.SoulSplitter.normalizeBookHierarchy(kept, d.language).map((c, idx) => ({
           index: idx,
           title: c.title.trim() || `Chapter ${idx + 1}`,
@@ -1871,6 +1972,7 @@
       ocrProgressText: ''
     };
     renderImport($('#main-content'));
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   // ===================== Ask / Chat View =====================
@@ -1920,7 +2022,7 @@
           </select>
           ${focusCh
             ? `<span class="badge badge-brand">🎯 Ch. ${validScope + 1} only</span>`
-            : `<span class="badge">${importedCount} uploaded · ${state.books.length} total</span>`}
+            : `<span class="badge">${importedCount} imported · ${state.books.length} total</span>`}
         </div>
 
         <!-- Quick Starter Prompts (click to run immediately) -->
@@ -1974,9 +2076,11 @@
       pill.addEventListener('click', async () => {
         const nextId = pill.dataset.switchBook;
         if (nextId === state.activeBookId) return;
+        if (state.activeBookId) state.askScopesByBook[state.activeBookId] = state.askScopeChapter;
         state.activeBookId = nextId;
-        state.askScopeChapter = 'all';
+        state.askScopeChapter = state.askScopesByBook[nextId] || 'all';
         state.chatMessages = await window.SoulDB.getChat(nextId);
+        persistNavState();
         renderAsk(main);
       });
     });
@@ -1988,10 +2092,20 @@
       renderAsk(main);
     });
 
-    $('#btn-clear-chat')?.addEventListener('click', async () => {
-      state.chatMessages = [];
-      await window.SoulDB.saveChat(book.id, []);
-      renderAsk(main);
+    $('#btn-clear-chat')?.addEventListener('click', () => {
+      openModal(
+        'Clear Chat History?',
+        `<p style="margin:0;">Remove all messages for <strong>${esc(book.title)}</strong>?</p>`,
+        `<button class="btn btn-sm" id="cc-cancel">Cancel</button><button class="btn btn-danger btn-sm" id="cc-confirm">Clear Chat</button>`
+      );
+      $('#cc-cancel')?.addEventListener('click', closeModal);
+      $('#cc-confirm')?.addEventListener('click', async () => {
+        state.chatMessages = [];
+        await window.SoulDB.saveChat(book.id, []);
+        closeModal();
+        toast('Chat history cleared');
+        renderAsk(main);
+      });
     });
 
     const submitQuestion = async (text) => {
@@ -2026,8 +2140,15 @@
       chip.addEventListener('click', () => submitQuestion(chip.dataset.prompt));
     });
     main.querySelectorAll('[data-cite-ch]').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        navigate('reader', { bookId: book.id, chapterIndex: Number(chip.dataset.citeCh) });
+      chip.addEventListener('click', async () => {
+        const targetIdx = Number(chip.dataset.citeCh);
+        markChapterVisited(book, targetIdx);
+        await window.SoulDB.saveBook(book);
+        state.readerReturnView = 'ask';
+        state.readerShowEnglish = false;
+        state.readerEnglishOnly = false;
+        state.readerSearchOpen = false;
+        navigate('reader', { bookId: book.id, chapterIndex: targetIdx });
       });
     });
   }
@@ -2077,11 +2198,14 @@
           </span>
         </div>
         <p class="help-text" style="margin-bottom:12px;">
-          Get a free key from <strong>Google AI Studio</strong> (no credit card needed). Your key is stored only in this browser's <code>localStorage</code> and sent directly to Google's API.
+          Get a free key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--brand); font-weight:700;">Google AI Studio ↗</a> (no credit card needed). Stored only in this browser’s <code>localStorage</code> and sent directly to Google’s API.
         </p>
         <div class="field">
           <label>Gemini API Key</label>
-          <input id="set-key" class="input" type="password" placeholder="AIza..." value="${esc(s.apiKey)}" />
+          <div class="input-with-toggle">
+            <input id="set-key" class="input" type="password" placeholder="AIza..." value="${esc(s.apiKey)}" />
+            <button id="btn-toggle-key-vis" class="input-toggle-btn" type="button">Show</button>
+          </div>
         </div>
         <div class="form-grid">
           <div class="field">
@@ -2122,8 +2246,7 @@
       <div class="card" style="margin-top: 14px;">
         <h2 class="section-title" style="margin-bottom:6px;">About Soul Scripture</h2>
         <p style="font-size:13.5px; color:var(--text-secondary); margin:0 0 10px; line-height:1.6;">
-          Soul Scripture is your calm, personal reader for Nepali, Sanskrit, and world scriptures.
-          This HTML prototype lets you test chapter splitting, Preeti→Unicode conversion, scanned PDF OCR, on-demand AI summaries, and grounded book Q&amp;A before building the full app.
+          Soul Scripture is a calm, private reader for Nepali, Sanskrit, Hindi, and English texts — with chapter splitting, Preeti→Unicode conversion, scanned PDF OCR, on-demand AI summaries, modern English translation, and grounded book Q&amp;A.
         </p>
         <button class="btn btn-sm" id="btn-show-splash" type="button">View Welcome Screen</button>
       </div>
@@ -2191,6 +2314,15 @@
       });
     });
 
+    $('#btn-toggle-key-vis')?.addEventListener('click', () => {
+      const inp = $('#set-key');
+      const btn = $('#btn-toggle-key-vis');
+      if (!inp || !btn) return;
+      const showing = inp.type === 'text';
+      inp.type = showing ? 'password' : 'text';
+      btn.textContent = showing ? 'Show' : 'Hide';
+    });
+
     $('#btn-save-settings')?.addEventListener('click', () => {
       window.SoulAI.saveSettings({
         apiKey: $('#set-key').value.trim(),
@@ -2254,8 +2386,18 @@
       $('#rs-c')?.addEventListener('click', closeModal);
       $('#rs-y')?.addEventListener('click', async () => {
         await window.SoulDB.clearAll();
+        localStorage.removeItem(NAV_STATE_KEY);
+        state.chapterQuery = '';
+        state.chapterQueriesByBook = {};
+        state.kandaKeysByBook = {};
+        state.askScopesByBook = {};
+        state.scrollPositions = {};
+        state.smartFindResults = null;
+        state.chatMessages = [];
+        state.selectedKandaKey = 'all';
+        state.askScopeChapter = 'all';
         state.books = await window.SoulDB.seedIfEmpty();
-        state.activeBookId = null;
+        state.activeBookId = state.books[0]?.id || null;
         closeModal();
         toast('Sample library restored.');
         navigate('home', { skipHistory: true });
@@ -2264,6 +2406,7 @@
 
     $('#btn-show-splash')?.addEventListener('click', () => {
       sessionStorage.removeItem('soul_entered');
+      state.fromSplashPreview = true;
       $('#app-shell').classList.add('hidden');
       $('#splash-screen').classList.remove('hidden');
     });
@@ -2316,12 +2459,18 @@
     sessionStorage.setItem('soul_entered', '1');
     $('#splash-screen').classList.add('hidden');
     $('#app-shell').classList.remove('hidden');
+    if (state.fromSplashPreview) {
+      state.fromSplashPreview = false;
+      state.view = 'home';
+      persistNavState();
+    }
     if (state.books.length && !state.activeBookId) {
       state.activeBookId = state.books[0].id;
     }
     state.chatMessages = state.activeBookId ? await window.SoulDB.getChat(state.activeBookId) : [];
     updateNav();
     render();
+    restoreScrollTo(state.scrollPositions[scrollKeyFor(state.view, state.activeBookId)] || 0);
   }
 
   async function init() {
@@ -2339,8 +2488,7 @@
       }, 200);
     }, { passive: true });
 
-    $('#btn-enter-app').addEventListener('click', enterApp);
-    $('#btn-skip-login').addEventListener('click', enterApp);
+    $('#btn-enter-app')?.addEventListener('click', enterApp);
     $('#header-brand').addEventListener('click', () => navigate('home'));
     $('#ai-status-pill').addEventListener('click', () => navigate('profile'));
     $('#modal-close').addEventListener('click', closeModal);
@@ -2350,6 +2498,9 @@
 
     // Privacy lock keypad bindings
     const lockInp = $('#lock-input');
+    $('#lock-screen')?.addEventListener('click', (e) => {
+      if (e.target.tagName !== 'BUTTON') lockInp?.focus();
+    });
     lockInp?.addEventListener('input', () => {
       lockInp.value = lockInp.value.replace(/\D/g, '').slice(0, 6);
       updateLockDots(lockInp.value.length);

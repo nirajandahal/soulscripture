@@ -99,7 +99,8 @@ window.SoulSplitter = (function () {
       if (c.levelManual) return;
       const t = (c.title || '').trim();
       const subRe = new RegExp(`^(?:sub[\\s\\-]*chapter|sub[\\s\\-]*section|section|lesson|topic|subsection|उप[\\s\\-]*अध्याय|उप[\\s\\-]*परिच्छेद|उप[\\s\\-]*भाग|उप[\\s\\-]*खण्ड|अनुच्छेद|प्रसंग|शीर्षक|टिप्पणी|[0-9]+(?:\\.[0-9]+)+|[०-९]+(?:\\.[०-९]+)+)${U_END}`, 'i');
-      if (subRe.test(t) || /(?:सूक्त|sukta)\s*[0-9०-९]+\.[0-9०-९]+/i.test(t)) {
+      const isTopChapterTitle = /^(?:अध्याय|chapter|परिच्छेद|सर्ग|पाठ)\b|^(?:अध्याय|परिच्छेद|सर्ग|पाठ)[\s\-:]/i.test(t);
+      if (!isTopChapterTitle && (subRe.test(t) || /(?:सूक्त|sukta)\s*[0-9०-९]+\.[0-9०-९]+/i.test(t))) {
         c.level = 'subchapter';
       } else if (hasTrueKanda && isTrueKandaTitle(t)) {
         c.level = 'kanda';
@@ -107,6 +108,18 @@ window.SoulSplitter = (function () {
         c.level = 'kanda';
       } else {
         c.level = 'chapter';
+      }
+    });
+
+    // Safety check: demote orphaned leading sub-chapters that have NO parent chapter/kanda before them
+    // (e.g., Rigveda "Agni Sukta 1.1" as the very first entry)
+    let seenParent = false;
+    included.forEach((c) => {
+      if (c.level === 'kanda' || c.level === 'chapter') {
+        seenParent = true;
+      } else if (c.level === 'subchapter' && !seenParent && !c.levelManual) {
+        c.level = 'chapter';
+        seenParent = true;
       }
     });
 

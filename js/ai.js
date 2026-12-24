@@ -165,10 +165,15 @@ ${chapter.content.slice(0, 36000)}`;
       'You are an accurate, sensitive translator rendering Nepali and Sanskrit scriptures and books into natural, easy-to-read modern English.');
   }
 
+  function isOfflinePlaceholder(text) {
+    return /^\*\(Offline preview/i.test(String(text || '').trim()) ||
+      /^Add your free Gemini API key/i.test(String(text || '').trim());
+  }
+
   async function explainSimply(book, chapter, outputLangOverride) {
     const lang = outputLangOverride || getSettings().outputLang;
     if (!hasKey()) {
-      return `Add your free Gemini API key in **Profile → AI Settings** to get line-by-line simple explanations and translations into ${langLabel(lang)}.`;
+      throw new Error(`Add your free Gemini API key in Profile → AI Settings to get simple explanations in ${langLabel(lang)}.`);
     }
 
     const prompt = `Explain the following scripture/book chapter from "${book.title}" (${chapter.title}) in ${langLabel(lang)} as if helping an everyday reader understand it deeply without needing scholarly training.
@@ -191,7 +196,7 @@ ${chapter.content.slice(0, 30000)}`;
     for (let i = 0; i < book.chapters.length; i++) {
       const ch = book.chapters[i];
       if (onProgress) onProgress(i + 1, book.chapters.length, ch.title);
-      if (ch.summary && ch.summary.length > 40) {
+      if (ch.summary && ch.summary.length > 40 && !isOfflinePlaceholder(ch.summary)) {
         chSummaries.push(`### ${ch.title}\n${ch.summary}`);
       } else {
         const s = await summarizeChapter(book, ch, lang);
@@ -468,6 +473,7 @@ ${question}`;
     saveSettings,
     hashPin,
     hasKey,
+    isOfflinePlaceholder,
     langLabel,
     fetchAvailableModels,
     summarizeChapter,

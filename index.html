@@ -3,12 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f7f7f5" id="meta-theme-color" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Soul Scripture" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <title>Soul Scripture — Enlighten Yourself</title>
   <meta name="description" content="Personal Nepali, Sanskrit & scripture library with chapter splitting, on-demand AI summaries, and grounded book Q&A." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=2" />
   <!-- Client-side document parsers (zero backend required) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
@@ -17,11 +25,11 @@
   <!-- Privacy App Lock Screen (optional PIN set in Profile) -->
   <section id="lock-screen" class="lock-screen hidden" aria-label="App Locked">
     <div class="lock-inner">
-      <div class="splash-mark" aria-hidden="true">🔒</div>
+      <div class="splash-mark lock-mark" aria-hidden="true">🔒</div>
       <h2 class="lock-title">Soul Scripture Locked</h2>
       <p class="lock-sub">Enter your privacy PIN to open your library.</p>
       <div id="lock-dots" class="lock-dots" aria-hidden="true"></div>
-      <input id="lock-input" class="lock-input" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Enter PIN" aria-label="Enter PIN" />
+      <input id="lock-input" class="lock-input-sr" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Enter PIN" />
       <div id="lock-error" class="lock-error hidden">Incorrect PIN. Try again.</div>
       <div id="lock-keypad" class="lock-keypad">
         <button type="button" data-key="1">1</button>
@@ -37,7 +45,8 @@
         <button type="button" data-key="0">0</button>
         <button type="button" data-key="back" class="key-muted">⌫</button>
       </div>
-      <button id="lock-unlock-btn" class="btn-splash-primary" type="button" style="margin-top:14px;">Unlock</button>
+      <button id="lock-unlock-btn" class="btn-splash-primary lock-unlock-btn" type="button">Unlock</button>
+      <p class="lock-forgot">Forgot your PIN? Clear this site’s browser data to reset the lock (local library will also reset).</p>
     </div>
   </section>
 
@@ -47,12 +56,11 @@
       <div class="splash-mark" aria-hidden="true">ॐ</div>
       <h1 class="splash-title">Soul Scripture</h1>
       <p class="splash-subtitle">Enlighten Yourself</p>
-      <p class="splash-note">Your personal Nepali, Sanskrit &amp; sacred-text library.<br/>Stored privately on this device.</p>
+      <p class="splash-note">Your personal Nepali, Sanskrit, Hindi &amp; English sacred-text library.<br/>Stored privately on this device.</p>
       <div class="splash-actions">
-        <button id="btn-enter-app" class="btn-splash-primary">Open My Library</button>
-        <button id="btn-skip-login" class="btn-splash-link">Skip login &gt;&gt;</button>
+        <button id="btn-enter-app" class="btn-splash-primary" type="button">Open My Library</button>
       </div>
-      <div class="splash-meta">HTML Prototype &bull; Zero server required &bull; Optional free Gemini API</div>
+      <div class="splash-meta">Works offline &bull; Optional free Gemini AI &bull; Installable on mobile</div>
     </div>
   </section>
 
@@ -122,12 +130,12 @@
   </div>
 
   <!-- App Scripts (ordered cleanly, no bundler needed) -->
-  <script src="js/seed-data.js"></script>
-  <script src="js/db.js"></script>
-  <script src="js/drive.js"></script>
-  <script src="js/parser.js"></script>
-  <script src="js/splitter.js"></script>
-  <script src="js/ai.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/seed-data.js?v=2"></script>
+  <script src="js/db.js?v=2"></script>
+  <script src="js/drive.js?v=2"></script>
+  <script src="js/parser.js?v=2"></script>
+  <script src="js/splitter.js?v=2"></script>
+  <script src="js/ai.js?v=2"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 </html>

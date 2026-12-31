@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f7f7f5" />
+  <title>Privacy Policy — Soul Scripture</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Lora:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css?v=17" />
+  <style>
+    .flat-wrap { max-width: 720px; margin: 0 auto; padding: 28px 20px 56px; }
+    .flat-brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--text); font-weight: 800; font-size: 16px; margin-bottom: 24px; }
+    .flat-mark { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; font-family: var(--font-dev); font-size: 16px; }
+    .flat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 28px 24px; box-shadow: var(--shadow-sm); }
+    .flat-card h1 { margin: 0 0 8px; font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+    .flat-updated { margin: 0 0 22px; color: var(--text-muted); font-size: 13px; }
+    .flat-card h2 { margin: 22px 0 8px; font-size: 17px; font-weight: 700; color: var(--text); }
+    .flat-card p, .flat-card li { font-size: 14.5px; line-height: 1.72; color: var(--text-secondary); }
+    .flat-card ul { padding-left: 20px; margin: 8px 0 12px; }
+    .flat-card a.accent { color: var(--brand); font-weight: 700; text-decoration: none; }
+    .flat-footer { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+    .flat-footer a { color: var(--text-muted); text-decoration: none; font-weight: 600; }
+    .flat-footer a:hover { color: var(--brand); }
+    .flat-cta { display: inline-block; margin-top: 18px; padding: 11px 20px; border-radius: 11px; background: linear-gradient(135deg, #d16535 0%, #b84f22 100%); color: #fff; text-decoration: none; font-size: 14px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main class="flat-wrap">
+    <a class="flat-brand" href="./">
+      <span class="flat-mark" aria-hidden="true">ॐ</span>
+      <span>Soul Scripture</span>
+    </a>
+    <article class="flat-card">
+      <h1>Privacy Policy</h1>
+      <p class="flat-updated">Last updated: December 31, 2026</p>
+
+      <p>Soul Scripture is designed as a local-first, privacy-respecting reader. No account, login, or backend database is required to read your library.</p>
+
+      <h2>1. Data Stored on Your Device</h2>
+      <p>Books you upload or import, chapter splits, reading progress, cached AI summaries, translations, chat histories, appearance preferences, and an optional hashed privacy PIN are stored exclusively inside your browser's local storage (<code>IndexedDB</code> and <code>localStorage</code>).</p>
+
+      <h2>2. Optional Google Gemini AI Key</h2>
+      <p>If you choose to enter a Gemini API key in Settings, the key is stored locally on your device. When you tap an AI action (Summary, Modern English, Scene Search, OCR, or Ask), the relevant chapter text or question is sent directly from your browser to Google's Gemini API under <a class="accent" href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy Policy</a>.</p>
+
+      <h2>3. Import from Link</h2>
+      <p>When you paste a direct file URL, your browser attempts to fetch that file directly from the host website. Soul Scripture does not route your link through a tracking server.</p>
+
+      <h2>4. Analytics, Ads &amp; Cookies</h2>
+      <p>Soul Scripture does not run third-party advertising trackers or sell personal information. Static fonts and PDF/EPUB parsing libraries are loaded from standard public CDNs (Google Fonts and cdnjs).</p>
+
+      <h2>5. Deleting Your Data</h2>
+      <p>You can remove any single book via <strong>More ⋯ → Delete book</strong>, or wipe your entire library at once using <strong>Settings → Backup &amp; Restore → Clear All Books</strong>.</p>
+
+      <h2>6. Contact</h2>
+      <p>Questions about privacy? Reach out at <a class="accent" href="./contact.html">Contact</a>.</p>
+
+      <a class="flat-cta" href="./">Back to Soul Scripture</a>
+
+      <nav class="flat-footer" aria-label="Legal and info">
+        <a href="./">App</a>
+        <a href="./about.html">About</a>
+        <a href="./contact.html">Contact</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./terms.html">Terms of Use</a>
+      </nav>
+    </article>
+  </main>
+</body>
+</html>

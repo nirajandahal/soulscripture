@@ -40,12 +40,7 @@ window.SoulDB = (function () {
   }
 
   async function seedIfEmpty() {
-    const existing = await getAllBooks();
-    if (existing.length > 0) return existing;
-    const seeds = window.SEED_BOOKS || [];
-    for (const book of seeds) {
-      await saveBook({ ...book, lastChapterIndex: 0 });
-    }
+    // Launch mode: start with a clean empty library (no pre-loaded sample books).
     return getAllBooks();
   }
 

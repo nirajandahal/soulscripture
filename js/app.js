@@ -65,7 +65,8 @@
     try {
       const saved = JSON.parse(localStorage.getItem(NAV_STATE_KEY) || '{}');
       if (!saved || typeof saved !== 'object') return;
-      if (saved.view) state.view = saved.view;
+      if (saved.view && saved.view !== 'profile') state.view = saved.view;
+      else if (saved.view === 'profile') state.view = 'home';
       if (saved.activeBookId) state.activeBookId = saved.activeBookId;
       if (typeof saved.activeChapterIndex === 'number') state.activeChapterIndex = saved.activeChapterIndex;
       if (saved.readsFilter) state.readsFilter = saved.readsFilter;
@@ -818,16 +819,30 @@
         <div class="hero-source" style="margin-top:8px;">${esc(verse.source)}</div>
       </div>
 
-      <div class="section-head" style="margin-top: 6px;">
-        <h2 class="section-title">Your Books</h2>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <button class="btn btn-soft btn-sm" id="home-go-import" type="button">+ Add Book</button>
-          <button class="link-btn" id="home-see-all" type="button">All (${state.books.length})</button>
+      ${recentBooks.length ? `
+        <div class="section-head" style="margin-top: 6px;">
+          <h2 class="section-title">Your Books</h2>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button class="btn btn-soft btn-sm" id="home-go-import" type="button">+ Add Book</button>
+            <button class="link-btn" id="home-see-all" type="button">All (${state.books.length})</button>
+          </div>
         </div>
-      </div>
-      <div class="book-grid">
-        ${recentBooks.map(renderBookCard).join('')}
-      </div>
+        <div class="book-grid">
+          ${recentBooks.map(renderBookCard).join('')}
+        </div>
+      ` : `
+        <div class="card" style="text-align:center; padding:26px 20px;">
+          <div style="font-size:32px; margin-bottom:8px;" aria-hidden="true">📖</div>
+          <h2 class="section-title" style="margin:0 0 6px;">Start Your Library</h2>
+          <p class="help-text" style="margin:0 auto 16px; max-width:340px;">
+            Upload a Nepali, Sanskrit, Hindi, or English PDF, EPUB, DOCX, or TXT file — or paste a direct link. Chapters are split automatically on your device.
+          </p>
+          <div class="inline-flex-wrap" style="justify-content:center; gap:8px;">
+            <button class="btn btn-primary btn-sm" id="home-go-import" type="button">Upload a Book</button>
+            <button class="btn btn-soft btn-sm" id="home-import-url" type="button">Import from Link</button>
+          </div>
+        </div>
+      `}
     `;
 
     $('#btn-next-verse')?.addEventListener('click', () => {
@@ -841,6 +856,7 @@
       navigate('reader', { bookId: continueBook.id, chapterIndex: continueBook.lastChapterIndex || 0 });
     });
     $('#home-go-import')?.addEventListener('click', () => $('#home-file-input')?.click());
+    $('#home-import-url')?.addEventListener('click', () => openImportUrlModal());
     $('#home-file-input')?.addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (file) directUploadAndOpen(file);
@@ -1060,12 +1076,16 @@
       });
       if (filtered.length) return `<div class="book-grid">${filtered.map(renderBookCard).join('')}</div>`;
       const hasActiveFilter = Boolean(q || state.readsFilter !== 'all');
-      return `<div class="empty-state">
+      return `<div class="empty-state" style="padding:36px 20px;">
         <div class="empty-state-icon">📚</div>
-        <div>${hasActiveFilter ? 'No books match your current search or filter.' : 'Your library is empty yet.'}</div>
-        <div class="inline-flex-wrap" style="justify-content:center; margin-top:12px;">
+        <div style="font-weight:700; color:var(--text); margin-bottom:4px;">${hasActiveFilter ? 'No matching books found' : 'Your library is empty'}</div>
+        <div style="font-size:13.5px; color:var(--text-secondary); max-width:320px; margin:0 auto;">
+          ${hasActiveFilter ? 'Try a different search or filter.' : 'Upload a PDF, EPUB, DOCX, or TXT file — or import from a direct link.'}
+        </div>
+        <div class="inline-flex-wrap" style="justify-content:center; margin-top:16px; gap:8px;">
           ${hasActiveFilter ? `<button class="btn btn-soft btn-sm" id="btn-reset-reads-filter" type="button">Show all books</button>` : ''}
-          <button class="btn ${hasActiveFilter ? '' : 'btn-primary'} btn-sm" id="empty-import-btn" type="button">Upload PDF / EPUB / DOCX</button>
+          <button class="btn ${hasActiveFilter ? '' : 'btn-primary'} btn-sm" id="empty-import-btn" type="button">Upload Book</button>
+          ${hasActiveFilter ? '' : `<button class="btn btn-soft btn-sm" id="empty-url-btn" type="button">Import from Link</button>`}
         </div>
       </div>`;
     };
@@ -1075,6 +1095,7 @@
       if (!box) return;
       bindBookCards(box);
       $('#empty-import-btn')?.addEventListener('click', () => $('#reads-file-input')?.click());
+      $('#empty-url-btn')?.addEventListener('click', () => openImportUrlModal());
       $('#btn-reset-reads-filter')?.addEventListener('click', () => {
         state.readsQuery = '';
         state.readsFilter = 'all';
@@ -1103,7 +1124,7 @@
         </div>
       ` : ''}
 
-      <input id="reads-search" class="input" type="search" placeholder="Search your library..." value="${esc(state.readsQuery)}" />
+      ${state.books.length ? `<input id="reads-search" class="input" type="search" placeholder="Search your library..." value="${esc(state.readsQuery)}" />` : ''}
 
       ${filterOptions.length > 2 ? `
         <div class="chip-row">
@@ -2659,7 +2680,24 @@
     }
     const book = getActiveBook();
     if (!book) {
-      main.innerHTML = `<div class="empty-state"><div class="empty-state-icon">💬</div>Add a book first to chat with it.</div>`;
+      main.innerHTML = `
+        <div class="empty-state" style="padding:40px 20px;">
+          <div class="empty-state-icon">💬</div>
+          <div style="font-weight:700; color:var(--text); margin-bottom:6px;">No books yet</div>
+          <div style="font-size:13.5px; color:var(--text-secondary); max-width:320px; margin:0 auto 16px;">
+            Upload a book or import from a link first, then ask questions about the whole book or a single chapter.
+          </div>
+          <div class="inline-flex-wrap" style="justify-content:center; gap:8px;">
+            <button class="btn btn-primary btn-sm" id="ask-empty-upload" type="button">Upload a Book</button>
+            <button class="btn btn-soft btn-sm" id="ask-empty-url" type="button">Import from Link</button>
+          </div>
+        </div>
+      `;
+      $('#ask-empty-upload')?.addEventListener('click', () => {
+        const inp = $('#nav-upload-input');
+        if (inp) { inp.value = ''; inp.click(); }
+      });
+      $('#ask-empty-url')?.addEventListener('click', () => openImportUrlModal());
       return;
     }
 
@@ -2951,7 +2989,29 @@
           <button class="btn btn-sm" id="btn-export-backup" type="button">Export Backup</button>
           <button class="btn btn-sm" id="btn-import-backup" type="button">Restore</button>
           <input id="backup-file-input" type="file" accept=".json" hidden />
-          <button class="btn btn-sm btn-danger" id="btn-reset-samples" type="button">Reset Samples</button>
+          <button class="btn btn-sm btn-danger" id="btn-clear-all-books" type="button">Clear All Books</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 14px;">
+        <h2 class="section-title" style="margin-bottom:8px;">About &amp; Legal</h2>
+        <div class="sheet-list">
+          <a class="sheet-item" href="./about.html" style="padding:10px 8px; text-decoration:none;">
+            <span>About Soul Scripture</span>
+            <span aria-hidden="true" style="color:var(--text-muted);">›</span>
+          </a>
+          <a class="sheet-item" href="./contact.html" style="padding:10px 8px; text-decoration:none;">
+            <span>Contact &amp; Feedback</span>
+            <span aria-hidden="true" style="color:var(--text-muted);">›</span>
+          </a>
+          <a class="sheet-item" href="./privacy.html" style="padding:10px 8px; text-decoration:none;">
+            <span>Privacy Policy</span>
+            <span aria-hidden="true" style="color:var(--text-muted);">›</span>
+          </a>
+          <a class="sheet-item" href="./terms.html" style="padding:10px 8px; text-decoration:none;">
+            <span>Terms of Use</span>
+            <span aria-hidden="true" style="color:var(--text-muted);">›</span>
+          </a>
         </div>
       </div>
     `;
@@ -3086,11 +3146,20 @@
       }
     });
 
-    $('#btn-reset-samples')?.addEventListener('click', () => {
-      openModal('Reset Library?', '<p>This clears all imported books and restores the 3 sample books.</p>',
-        `<button class="btn btn-sm" id="rs-c">Cancel</button><button class="btn btn-danger btn-sm" id="rs-y">Reset</button>`);
-      $('#rs-c')?.addEventListener('click', closeModal);
-      $('#rs-y')?.addEventListener('click', async () => {
+    $('#btn-clear-all-books')?.addEventListener('click', () => {
+      const count = state.books.length;
+      if (!count) {
+        toast('Your library is already empty.');
+        return;
+      }
+      openModal(
+        'Clear All Books & History?',
+        `<p style="margin:0 0 8px;">Permanently remove all <strong>${count}</strong> ${count === 1 ? 'book' : 'books'} from this device?</p>
+         <p style="margin:0; font-size:13px; color:var(--text-secondary);">This clears every chapter, cached summary, English translation, chat history, and saved reading position from browser memory.</p>`,
+        `<button class="btn btn-sm" id="cab-cancel">Cancel</button><button class="btn btn-danger btn-sm" id="cab-confirm">Clear All</button>`
+      );
+      $('#cab-cancel')?.addEventListener('click', closeModal);
+      $('#cab-confirm')?.addEventListener('click', async () => {
         await window.SoulDB.clearAll();
         localStorage.removeItem(NAV_STATE_KEY);
         state.chapterQuery = '';
@@ -3102,10 +3171,10 @@
         state.chatMessages = [];
         state.selectedKandaKey = 'all';
         state.askScopeChapter = 'all';
-        state.books = await window.SoulDB.seedIfEmpty();
-        state.activeBookId = state.books[0]?.id || null;
+        state.books = [];
+        state.activeBookId = null;
         closeModal();
-        toast('Sample library restored');
+        toast('Cleared all books and history');
         navigate('home', { skipHistory: true });
       });
     });

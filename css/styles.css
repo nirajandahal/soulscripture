@@ -138,15 +138,20 @@ button { cursor: pointer; }
   padding: 13px 24px;
   border: none;
   border-radius: 12px;
-  background: #18181b;
+  background: linear-gradient(135deg, #d16535 0%, #b84f22 100%);
   color: #ffffff;
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 700;
-  box-shadow: 0 10px 24px rgba(15, 15, 18, 0.14);
-  transition: transform 0.15s ease, background 0.15s ease;
+  letter-spacing: 0.01em;
+  box-shadow: 0 10px 24px rgba(201, 93, 46, 0.28);
+  transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
-.btn-splash-primary:hover { background: #27272a; transform: translateY(-1px); }
+.btn-splash-primary:hover {
+  background: linear-gradient(135deg, #c25729 0%, #a5441b 100%);
+  box-shadow: 0 12px 28px rgba(201, 93, 46, 0.34);
+  transform: translateY(-1px);
+}
 
 .btn-splash-link {
   background: none;

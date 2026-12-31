@@ -849,6 +849,139 @@
     bindBookCards(main);
   }
 
+  // Clean 2-option "Add a Book" sheet (device file OR direct PDF/EPUB/TXT link)
+  function openAddBookSheet() {
+    openModal('Add a Book', `
+      <div class="sheet-list">
+        <button class="sheet-item" id="add-pick-file" type="button">
+          <span>
+            <strong style="display:block;">Choose file from device</strong>
+            <span class="help-text" style="margin:2px 0 0; font-weight:500;">PDF, EPUB, DOCX, TXT, MD</span>
+          </span>
+          <span aria-hidden="true" style="color:var(--text-muted); font-size:18px;">›</span>
+        </button>
+        <button class="sheet-item" id="add-pick-url" type="button">
+          <span>
+            <strong style="display:block;">Import from link</strong>
+            <span class="help-text" style="margin:2px 0 0; font-weight:500;">Paste a direct .pdf, .epub, or .txt URL</span>
+          </span>
+          <span aria-hidden="true" style="color:var(--text-muted); font-size:18px;">›</span>
+        </button>
+      </div>
+    `);
+    $('#add-pick-file')?.addEventListener('click', () => {
+      closeModal();
+      const inp = $('#nav-upload-input');
+      if (inp) { inp.value = ''; inp.click(); }
+    });
+    $('#add-pick-url')?.addEventListener('click', () => openImportUrlModal());
+  }
+
+  function guessFileNameFromUrl(urlObj, contentType = '') {
+    const seg = decodeURIComponent((urlObj.pathname || '').split('/').filter(Boolean).pop() || '');
+    if (/\.(pdf|epub|docx|txt|md)$/i.test(seg)) return seg;
+    const ct = (contentType || '').toLowerCase();
+    const ext = ct.includes('epub') ? '.epub'
+      : ct.includes('wordprocessingml') ? '.docx'
+      : ct.includes('text/plain') ? '.txt'
+      : '.pdf';
+    const base = seg.replace(/[^a-zA-Z0-9\u0900-\u097F._ -]/g, '').trim() || 'imported-book';
+    return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
+  }
+
+  function openImportUrlModal(initialUrl = '') {
+    openModal(
+      'Import Book from Link',
+      `
+        <div class="field" style="margin-bottom:10px;">
+          <label for="imp-url-input">Direct file URL</label>
+          <input id="imp-url-input" class="input" type="url" inputmode="url" placeholder="https://example.com/book.pdf" value="${esc(initialUrl)}" />
+          <div class="help-text" style="margin-top:6px;">
+            Works with direct public <strong>.pdf</strong>, <strong>.epub</strong>, <strong>.docx</strong>, or <strong>.txt</strong> links (e.g., GitHub Raw, Archive.org). Some websites block direct browser downloads for security.
+          </div>
+        </div>
+        <div id="imp-url-status" class="alert alert-info hidden" style="margin:8px 0 0; display:flex; align-items:center; gap:8px;">
+          <span class="spinner spinner-dark"></span>
+          <span id="imp-url-status-text">Downloading file…</span>
+        </div>
+        <div id="imp-url-error" class="alert alert-warning hidden" style="margin:8px 0 0;"></div>
+      `,
+      `<button class="btn btn-sm" id="imp-url-cancel" type="button">Cancel</button>
+       <button class="btn btn-primary btn-sm" id="imp-url-go" type="button">Download &amp; Open</button>`
+    );
+
+    const inp = $('#imp-url-input');
+    const errBox = $('#imp-url-error');
+    const statusBox = $('#imp-url-status');
+    const statusTxt = $('#imp-url-status-text');
+    const goBtn = $('#imp-url-go');
+    setTimeout(() => inp?.focus(), 60);
+
+    const showErr = (msg) => {
+      statusBox?.classList.add('hidden');
+      if (errBox) { errBox.textContent = msg; errBox.classList.remove('hidden'); }
+      if (goBtn) { goBtn.disabled = false; goBtn.textContent = 'Download & Open'; }
+    };
+
+    const runImport = async () => {
+      errBox?.classList.add('hidden');
+      const raw = (inp?.value || '').trim();
+      if (!raw) return showErr('Please paste a PDF or book URL first.');
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(raw);
+      } catch (_) {
+        return showErr('That does not look like a valid link. Include https:// at the start.');
+      }
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        return showErr('Only http:// and https:// links are supported.');
+      }
+
+      if (goBtn) { goBtn.disabled = true; goBtn.textContent = 'Downloading…'; }
+      statusBox?.classList.remove('hidden');
+      if (statusTxt) statusTxt.textContent = 'Connecting to link…';
+
+      try {
+        const resp = await fetch(parsedUrl.href, { mode: 'cors' });
+        if (!resp.ok) {
+          return showErr(`Could not download this file (HTTP ${resp.status}). Check the link, or download it to your device and choose "Choose file from device".`);
+        }
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/html')) {
+          return showErr('This link opens a webpage (like a viewer or login page) instead of a direct PDF file. Download the PDF manually to your device and upload it.');
+        }
+
+        const contentLen = Number(resp.headers.get('content-length') || 0);
+        if (contentLen > 90 * 1024 * 1024) {
+          return showErr(`This file is very large (${Math.round(contentLen / 1048576)} MB). Please download it manually and upload from your device.`);
+        }
+
+        if (statusTxt) statusTxt.textContent = 'Downloading file into your browser…';
+        const blob = await resp.blob();
+        if (!blob || blob.size < 20) {
+          return showErr('The downloaded file was empty. Please save it to your device and upload it directly.');
+        }
+        if ((blob.type || '').toLowerCase().includes('text/html')) {
+          return showErr('This link returned a webpage instead of a PDF. Please download the file manually and upload it.');
+        }
+
+        const fileName = guessFileNameFromUrl(parsedUrl, contentType || blob.type);
+        const file = new File([blob], fileName, { type: blob.type || contentType || 'application/pdf' });
+        closeModal();
+        await directUploadAndOpen(file);
+      } catch (err) {
+        // Browsers throw TypeError on CORS blocks or network failures
+        showErr('This site blocked direct download (CORS or network restriction). Please download the PDF to your device and tap "Upload → Choose file from device".');
+      }
+    };
+
+    $('#imp-url-cancel')?.addEventListener('click', closeModal);
+    goBtn?.addEventListener('click', runImport);
+    inp?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runImport(); }
+    });
+  }
+
   async function directUploadAndOpen(file) {
     if (!file) return;
     state.readsUploadStatus = `Reading "${file.name}"...`;
@@ -2777,6 +2910,10 @@
       <div class="card" style="margin-top: 14px;">
         <h2 class="section-title" style="margin-bottom:8px;">Tools</h2>
         <div class="sheet-list">
+          <button class="sheet-item" id="btn-open-url-import" type="button" style="padding:10px 8px;">
+            <span>Import Book from Link (.pdf URL)</span>
+            <span aria-hidden="true" style="color:var(--text-muted);">›</span>
+          </button>
           <button class="sheet-item" id="btn-open-advanced-import" type="button" style="padding:10px 8px;">
             <span>Paste Text / Advanced Import</span>
             <span aria-hidden="true" style="color:var(--text-muted);">›</span>
@@ -2819,6 +2956,7 @@
       </div>
     `;
 
+    $('#btn-open-url-import')?.addEventListener('click', () => openImportUrlModal());
     $('#btn-open-advanced-import')?.addEventListener('click', () => navigate('import'));
 
     main.querySelectorAll('[data-app-theme]').forEach((chip) => {
@@ -3092,11 +3230,8 @@
       });
     });
 
-    // Global 1-tap Upload button in bottom navigation bar
-    $('#nav-upload-btn')?.addEventListener('click', () => {
-      const inp = $('#nav-upload-input');
-      if (inp) { inp.value = ''; inp.click(); }
-    });
+    // Global Upload button in bottom navigation bar (file OR direct link)
+    $('#nav-upload-btn')?.addEventListener('click', () => openAddBookSheet());
     $('#nav-upload-input')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (file) directUploadAndOpen(file);

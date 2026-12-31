@@ -112,7 +112,7 @@ window.SoulParser = (function () {
             }
           } catch (_) { /* ignore broken bookmark */ }
           if (node.title && pageNum && depth <= 1) {
-            items.push({ title: node.title.trim(), page: pageNum });
+            items.push({ title: node.title.trim(), page: pageNum, depth });
           }
           if (node.items && node.items.length && depth < 1) {
             await walk(node.items, depth + 1);
@@ -120,7 +120,8 @@ window.SoulParser = (function () {
         }
       }
       await walk(outline, 0);
-      return items.sort((a, b) => a.page - b.page);
+      // Preserve reading order for bookmarks on the same page (depth 0 parent before depth 1 child)
+      return items.sort((a, b) => (a.page - b.page) || (a.depth - b.depth));
     } catch (_) {
       return [];
     }
@@ -151,17 +152,27 @@ window.SoulParser = (function () {
         pageText += str;
         if (y !== null) lastY = y;
       }
-      const cleaned = pageText.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-      pages.push({ page: p, text: cleaned });
-      totalChars += cleaned.length;
+      const rawPage = pageText.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      pages.push({ page: p, text: rawPage });
+      totalChars += rawPage.length;
       if (onProgress) onProgress(p, totalPages);
     }
 
     const outline = await extractOutline(pdf);
+    const rawFullText = pages.map((x) => x.text).join('\n\n').trim();
+    // Detect corrupted Devanagari PDF text layers (common in older Gita Press / scanned-OCR PDFs
+    // where conjunct ligatures emit \u0000 null bytes or \uFFFD replacement chars).
+    const sampleForCorrupt = rawFullText.slice(0, 25000);
+    const nullCount = (sampleForCorrupt.match(/[\u0000\uFFFD]/g) || []).length;
+    const isGarbledFont = sampleForCorrupt.length > 200 && (nullCount >= 12 || (nullCount / sampleForCorrupt.length) > 0.008);
+    // Clean null bytes from page text & fullText so UI never displays broken control glyphs
+    if (nullCount > 0) {
+      pages.forEach((p) => { p.text = p.text.replace(/[\u0000\uFFFD]+/g, ' ').replace(/[ \t]{2,}/g, ' ').trim(); });
+    }
     const fullText = pages.map((x) => x.text).join('\n\n').trim();
     const avgCharsPerPage = totalPages ? totalChars / totalPages : 0;
     const isScanned = avgCharsPerPage < 45;
-    const isLegacyFont = !isScanned && looksLikePreeti(fullText);
+    const isLegacyFont = !isScanned && !isGarbledFont && looksLikePreeti(fullText);
 
     return {
       title: file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim(),
@@ -172,6 +183,7 @@ window.SoulParser = (function () {
       text: fullText,
       isScanned,
       isLegacyFont,
+      isGarbledFont,
       language: isLegacyFont ? 'nepali' : detectLanguage(fullText),
       rawBuffer: buf
     };

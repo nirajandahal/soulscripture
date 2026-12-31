@@ -1,0 +1,9 @@
+# Ignore local test books / PDFs (keep them on disk, never push to Git)
+*.pdf
+*.PDF
+*.epub
+*.docx
+
+# OS junk files
+.DS_Store
+Thumbs.db

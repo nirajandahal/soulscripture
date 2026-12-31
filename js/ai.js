@@ -121,7 +121,7 @@ window.SoulAI = (function () {
       .filter((s) => s.length > 24);
     if (!sentences.length) return `- ${(text || '').slice(0, 260)}`;
     const top = sentences.slice(0, 5);
-    return `*(Offline preview — add your free Gemini API key in Profile for full AI bullet summaries)*\n\n` +
+    return `*(Offline preview — add your free Gemini API key in Settings for full AI bullet summaries)*\n\n` +
       top.map((s) => `- ${s}`).join('\n');
   }
 
@@ -147,7 +147,7 @@ ${chapter.content.slice(0, 38000)}`;
 
   async function translateToModernEnglish(book, chapter) {
     if (!hasKey()) {
-      throw new Error('Add your free Gemini API key in Profile → AI Settings to convert Nepali/Sanskrit text into modern English.');
+      throw new Error('Add your free Gemini API key in Settings → AI Settings to convert Nepali/Sanskrit text into modern English.');
     }
 
     const prompt = `Translate the following ${book.language === 'sanskrit' ? 'Sanskrit' : 'Nepali'} chapter from "${book.title}" (${chapter.title}) into clear, natural, modern English that is easy for today's readers to enjoy and understand.
@@ -173,7 +173,7 @@ ${chapter.content.slice(0, 36000)}`;
   async function explainSimply(book, chapter, outputLangOverride) {
     const lang = outputLangOverride || getSettings().outputLang;
     if (!hasKey()) {
-      throw new Error(`Add your free Gemini API key in Profile → AI Settings to get simple explanations in ${langLabel(lang)}.`);
+      throw new Error(`Add your free Gemini API key in Settings → AI Settings to get simple explanations in ${langLabel(lang)}.`);
     }
 
     const prompt = `Explain the following scripture/book chapter from "${book.title}" (${chapter.title}) in ${langLabel(lang)} as if helping an everyday reader understand it deeply without needing scholarly training.
@@ -224,7 +224,7 @@ ${chSummaries.join('\n\n').slice(0, 42000)}`;
 
   // Optional AI Smart Split for messy books (reads headings/TOC slice and returns JSON split titles)
   async function suggestChapterSplits(text) {
-    if (!hasKey()) throw new Error('Add your free Gemini API key in Profile to use AI Smart Split.');
+    if (!hasKey()) throw new Error('Add your free Gemini API key in Settings to use AI Smart Split.');
     const lines = (text || '').split('\n').map((l, idx) => `${idx}: ${l.trim()}`).filter((l) => l.length > 5 && l.length < 110);
     const sample = lines.slice(0, 350).join('\n');
     const prompt = `Below are numbered candidate lines from a book (may be Nepali, Sanskrit, or English). Identify ONLY the lines that start a real chapter, mandala, sarga, kanda, section, or part.
@@ -244,7 +244,7 @@ ${sample}`;
 
   // OCR a single scanned PDF page image via Gemini Vision
   async function ocrImagePage(base64Jpeg, languageHint) {
-    if (!hasKey()) throw new Error('Add your free Gemini API key in Profile to run Vision OCR on scanned PDFs.');
+    if (!hasKey()) throw new Error('Add your free Gemini API key in Settings to run Vision OCR on scanned PDFs.');
     const prompt = `Transcribe all text from this scanned book page accurately. The language is likely ${languageHint || 'Nepali/Sanskrit/Devanagari or English'}. Preserve paragraph breaks and chapter headings. Output ONLY the transcribed text, no explanations.`;
     return callGemini([
       { inlineData: { mimeType: 'image/jpeg', data: base64Jpeg } },
@@ -343,7 +343,7 @@ ${sample}`;
   // and cross-language queries (English / Romanized Nepali ↔ Devanagari Nepali/Sanskrit).
   async function smartFindChapters(book, query, maxResults = 5) {
     if (!hasKey()) {
-      throw new Error('Add your free Gemini API key in Profile → AI Settings to use ✨ Smart Find (scene & cross-language search).');
+      throw new Error('Add your free Gemini API key in Settings → AI Settings to use ✨ Smart Find (scene & cross-language search).');
     }
     if (!book || !book.chapters || !book.chapters.length) return [];
 
@@ -422,7 +422,7 @@ ${indexLines.slice(0, 42000)}`;
         const matched = paras.filter((p) => qTokens.some((tok) => p.toLowerCase().includes(tok)));
         const body = (matched.length ? matched.slice(0, 3) : paras.slice(0, 3)).join('\n\n').slice(0, 700);
         return {
-          answer: `Focused strictly on **${ch.title}**:\n\n${body}${body.length >= 700 ? '...' : ''}\n\n*(Add your free Gemini API key in **Profile** for full conversational AI answers focused on this chapter.)*`,
+          answer: `Focused strictly on **${ch.title}**:\n\n${body}${body.length >= 700 ? '...' : ''}\n\n*(Add your free Gemini API key in **Settings** for full conversational AI answers focused on this chapter.)*`,
           citations,
           focusedChapterIndex: focusedIndex,
           focusSource
@@ -433,7 +433,7 @@ ${indexLines.slice(0, 42000)}`;
         return `**${ch.title}:**\n"${snippet}..."`;
       }).join('\n\n');
       return {
-        answer: `Offline search found these matching sections in **${book.title}**:\n\n${excerpts}\n\n*(Add your free Gemini API key in **Profile** for full conversational AI answers in Nepali, English, or Hindi.)*`,
+        answer: `Offline search found these matching sections in **${book.title}**:\n\n${excerpts}\n\n*(Add your free Gemini API key in **Settings** for full conversational AI answers in Nepali, English, or Hindi.)*`,
         citations,
         focusedChapterIndex: null,
         focusSource: null

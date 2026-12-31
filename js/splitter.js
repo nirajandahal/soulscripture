@@ -30,10 +30,10 @@ window.SoulSplitter = (function () {
     { reason: 'Reviews / Praise', re: new RegExp(`^(reviews?|praise(\\s+for)?|endorsements?|acclaim|testimonials?|blurbs?|what readers say|समीक्षा|प्रशंसा|पाठक\\s*प्रतिक्रिया|मन्तव्य|शुभकामना)${U_END}`, 'i') },
     { reason: 'Index / Glossary', re: new RegExp(`^(index|subject index|author index|glossary|vocabulary|word\\s*list|key terms|अनुक्रमणिका|शब्दावली|शब्दार्थ|कठिन\\s*शब्द)${U_END}`, 'i') },
     { reason: 'Table of Contents', re: new RegExp(`^(table of contents|contents|toc|विषय\\s*-?\\s*सूची|सूची|अनुक्रम)${U_END}`, 'i') },
-    { reason: 'Copyright / Publisher', re: new RegExp(`^(copyright|all rights reserved|publication details|published by|colophon|isbn|title page|cover|half title|प्रकाशन|प्रकाशकीय|सर्वाधिकार|मुद्रक|संस्करण|मूल्य)${U_END}`, 'i') },
+    { reason: 'Copyright / Publisher', re: new RegExp(`^(copyright|all rights reserved|publication details|published by|colophon|isbn|title page|cover|half title|शीर्षक|कॉपीराइट|प्रकाशन|प्रकाशकीय|सर्वाधिकार|मुद्रक|संस्करण|मूल्य)${U_END}`, 'i') },
     { reason: 'Acknowledgements / Dedication', re: new RegExp(`^(acknowledg(e)?ments?|dedication|epigraph|thanks|आभार|धन्यवाद|समर्पण|कृतज्ञता)${U_END}`, 'i') },
-    { reason: 'Author Bio / Back Matter', re: new RegExp(`^(about the author|author('s)?\\s+(note|bio|biography)|also by|other books by|appendix|addendum|afterword|notes|endnotes|footnotes|लेखक\\s*(को\\s*बारेमा|परिचय)|परिशिष्ट|टिप्पणी|पादानोट)${U_END}`, 'i') },
-    { reason: 'Front Matter / Preface', re: new RegExp(`^(preface|foreword|prologue|भूमिका|प्राक्कथन|प्रस्तावना|परिचय)${U_END}`, 'i') }
+    { reason: 'Author Bio / Back Matter', re: new RegExp(`^(about the author|about the book|author('s)?\\s+(note|bio|biography)|also by|other books by|appendix|addendum|afterword|notes|endnotes|footnotes|लेखक\\s*(को\\s*बारेमा|परिचय)|परिशिष्ट|टिप्पणी|पादानोट)${U_END}`, 'i') },
+    { reason: 'Front Matter / Preface', re: new RegExp(`^(preface|foreword|prologue|list of characters|cast of characters|note on the narrative|नम्र\\s*निवेदन|भूमिका|प्राक्कथन|प्रस्तावना|परिचय)${U_END}`, 'i') }
   ];
 
   function classifySection(title, content) {
@@ -83,17 +83,33 @@ window.SoulSplitter = (function () {
     return 'chapter';
   }
 
+  // Normalize bare numeric bookmark titles ("1.", "12.", "१.") so users see clear chapter names
+  function cleanOutlineTitle(rawTitle) {
+    const t = String(rawTitle || '').trim();
+    if (/^[0-9]{1,3}\s*[.:)\-—]?$/.test(t)) {
+      return `Chapter ${t.replace(/[^0-9]/g, '')}`;
+    }
+    if (/^[०-९]{1,3}\s*[.:)\-—]?$/.test(t)) {
+      return `अध्याय ${t.replace(/[^०-९]/g, '')}`;
+    }
+    return t;
+  }
+
+  function isExplicitChildChapterTitle(title) {
+    const t = String(title || '').trim();
+    return /^(?:chapter|chap\.?|lesson|section|canto|sarga|sukta|अध्याय|सर्ग|परिच्छेद|पाठ|सूक्त)\b/i.test(t) ||
+      /^(?:[0-9]{1,3}|[०-९]{1,3})\s*[.):\-—\s]+\S/.test(t);
+  }
+
   // Unified whole-book hierarchy categorization:
-  // Checks for Kandas / Mandalas / Parvas / Skandhas (and generic Parts that wrap child chapters)
-  // across all books. If none exist (or none wrap child chapters), everything stays a plain flat chapter.
+  // ONLY true scripture macro-divisions (Kanda / Mandala / Parva / Skandha) become grouped containers,
+  // and ONLY when they actually wrap child chapters underneath them.
+  // Generic English/novel titles ("Part One", "Part Two", "Book 1") are NEVER labeled as "Kanda".
   function normalizeBookHierarchy(chapters) {
     const included = chapters.filter((c) => c.included !== false);
+    const hasDepthInfo = included.some((c) => typeof c.outlineDepth === 'number');
+    const hasNestedDepthChildren = hasDepthInfo && included.some((c) => c.outlineDepth >= 1);
     const hasTrueKanda = included.some((c) => isTrueKandaTitle(c.title));
-    const hasGenericPart = included.some((c) => isGenericPartTitle(c.title));
-    const hasExplicitChapter = included.some((c) => {
-      const t = (c.title || '').trim();
-      return !isTrueKandaTitle(t) && !isGenericPartTitle(t);
-    });
 
     chapters.forEach((c) => {
       if (c.levelManual) return;
@@ -103,8 +119,6 @@ window.SoulSplitter = (function () {
       if (!isTopChapterTitle && (subRe.test(t) || /(?:सूक्त|sukta)\s*[0-9०-९]+\.[0-9०-९]+/i.test(t))) {
         c.level = 'subchapter';
       } else if (hasTrueKanda && isTrueKandaTitle(t)) {
-        c.level = 'kanda';
-      } else if (!hasTrueKanda && hasGenericPart && hasExplicitChapter && isGenericPartTitle(t)) {
         c.level = 'kanda';
       } else {
         c.level = 'chapter';
@@ -123,19 +137,28 @@ window.SoulSplitter = (function () {
       }
     });
 
-    // Safety check: if NO Kanda actually has any child chapters under it, demote to flat chapters
-    const kandaIndices = included
+    // Strict validation: keep Kanda/Mandala/Parva/Skandha groups ONLY if they truly enclose child chapters
+    const kandaPositions = included
       .map((c, idx) => ({ c, idx }))
       .filter(({ c }) => c.level === 'kanda');
 
-    if (kandaIndices.length > 0) {
-      let anyHasChild = false;
-      for (let k = 0; k < kandaIndices.length; k++) {
-        const start = kandaIndices[k].idx;
-        const end = k + 1 < kandaIndices.length ? kandaIndices[k + 1].idx : included.length;
-        if (end - start > 1) { anyHasChild = true; break; }
+    if (kandaPositions.length > 0) {
+      let validHierarchy = false;
+      if (hasNestedDepthChildren) {
+        // Real nested PDF outline (e.g., Valmiki Ramayana: depth 0 Kanda → depth 1 Sargas)
+        validHierarchy = kandaPositions.some(({ idx }, k) => {
+          const end = k + 1 < kandaPositions.length ? kandaPositions[k + 1].idx : included.length;
+          return included.slice(idx + 1, end).some((child) => (child.outlineDepth || 0) >= 1);
+        });
+      } else {
+        // True scripture Kandas (e.g., pasted/regex Ramayana): keep if at least one encloses a chapter
+        validHierarchy = kandaPositions.some(({ idx }, k) => {
+          const end = k + 1 < kandaPositions.length ? kandaPositions[k + 1].idx : included.length;
+          return end - idx > 1;
+        });
       }
-      if (!anyHasChild) {
+
+      if (!validHierarchy) {
         chapters.forEach((c) => {
           if (!c.levelManual && c.level === 'kanda') c.level = 'chapter';
         });
@@ -144,8 +167,14 @@ window.SoulSplitter = (function () {
     return chapters;
   }
 
-  function levelLabel(level) {
-    if (level === 'kanda') return 'Kanda / Part';
+  function levelLabel(level, title) {
+    if (level === 'kanda') {
+      const t = String(title || '');
+      if (/मण्डल|mandala/i.test(t)) return 'Mandala';
+      if (/पर्व|parva/i.test(t)) return 'Parva';
+      if (/स्कन्ध|skandha/i.test(t)) return 'Skandha';
+      return 'Kanda';
+    }
     if (level === 'subchapter') return 'Sub-chapter';
     return 'Chapter';
   }
@@ -190,17 +219,48 @@ window.SoulSplitter = (function () {
     if (!pages || !pages.length || !outline || outline.length < 2) return null;
     const chapters = [];
     for (let i = 0; i < outline.length; i++) {
-      const startPage = Math.max(1, outline[i].page);
-      const endPage = i + 1 < outline.length ? Math.max(startPage, outline[i + 1].page - 1) : pages.length;
-      const content = pages
+      const cur = outline[i];
+      const next = i + 1 < outline.length ? outline[i + 1] : null;
+      const startPage = Math.max(1, cur.page);
+      const cleanTitle = cleanOutlineTitle(cur.title || `अध्याय ${chapters.length + 1}`);
+      const sharesPageWithNext = Boolean(next && next.page === startPage);
+      const isGenericPart = isGenericPartTitle(cur.title) && !isTrueKandaTitle(cur.title);
+      const isTrueKanda = isTrueKandaTitle(cur.title);
+
+      // If a generic "Part One" / "Part Two" bookmark sits on the exact same page as Chapter 1,
+      // skip the duplicate wrapper so the book shows clean flat chapters with zero duplicated text.
+      if (isGenericPart && sharesPageWithNext) {
+        continue;
+      }
+
+      const endPage = next
+        ? (sharesPageWithNext ? startPage : Math.max(startPage, next.page - 1))
+        : pages.length;
+
+      let content = pages
         .filter((p) => p.page >= startPage && p.page <= endPage)
         .map((p) => p.text)
         .join('\n\n')
         .trim();
-      if (content.length > 20) {
+
+      // For a true Kanda header sharing the opening page with its first Sarga/chapter
+      // (e.g., Valmiki Ramayana "१. बालकाण्ड" + Sarga 1 both on page 103), keep the Kanda
+      // group container without duplicating the full first Sarga text inside it.
+      if (isTrueKanda && sharesPageWithNext) {
+        content = cleanTitle;
+      }
+
+      // Skip bare divider pages for generic Parts when there is almost no body text
+      if (isGenericPart && content.length < 180 && next && !isGenericPartTitle(next.title)) {
+        continue;
+      }
+
+      if (content.length > 20 || (isTrueKanda && sharesPageWithNext)) {
         chapters.push({
           index: chapters.length,
-          title: outline[i].title || `अध्याय ${chapters.length + 1}`,
+          title: cleanTitle,
+          outlineDepth: typeof cur.depth === 'number' ? cur.depth : undefined,
+          isContainerOnly: Boolean(isTrueKanda && sharesPageWithNext),
           content
         });
       }

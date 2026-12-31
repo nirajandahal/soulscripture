@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=2" />
+  <link rel="stylesheet" href="css/styles.css?v=8" />
   <!-- Client-side document parsers (zero backend required) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
@@ -87,28 +87,24 @@
       <!-- Dynamic views rendered here by app.js -->
     </main>
 
-    <!-- Bottom Navigation Bar -->
+    <!-- Bottom Navigation Bar (4 clean, focused tabs) -->
     <nav class="bottom-nav" aria-label="Primary navigation">
-      <div class="bottom-nav-inner">
+      <div class="bottom-nav-inner bottom-nav-4">
         <button class="nav-item active" data-view="home" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-6h5v6"/></svg>
           <span>Home</span>
         </button>
         <button class="nav-item" data-view="reads" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 014.5 3H12v17H4.5A2.5 2.5 0 002 22V5.5z"/><path d="M22 5.5A2.5 2.5 0 0019.5 3H12v17h7.5a2.5 2.5 0 012.5 2V5.5z"/></svg>
-          <span>Reads</span>
-        </button>
-        <button class="nav-item" data-view="import" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
-          <span>Import</span>
+          <span>Library</span>
         </button>
         <button class="nav-item" data-view="ask" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 01-8 8H6l-3 2v-6a8 8 0 1118-4z"/><path d="M8.5 11h7"/><path d="M8.5 14.5h4.5"/></svg>
           <span>Ask</span>
         </button>
         <button class="nav-item" data-view="profile" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0115 0"/></svg>
-          <span>Profile</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.66.26 1.15.86 1.25 1.57V11a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          <span>Settings</span>
         </button>
       </div>
     </nav>
@@ -130,12 +126,12 @@
   </div>
 
   <!-- App Scripts (ordered cleanly, no bundler needed) -->
-  <script src="js/seed-data.js?v=2"></script>
-  <script src="js/db.js?v=2"></script>
-  <script src="js/drive.js?v=2"></script>
-  <script src="js/parser.js?v=2"></script>
-  <script src="js/splitter.js?v=2"></script>
-  <script src="js/ai.js?v=2"></script>
-  <script src="js/app.js?v=2"></script>
+  <script src="js/seed-data.js?v=8"></script>
+  <script src="js/db.js?v=8"></script>
+  <script src="js/drive.js?v=8"></script>
+  <script src="js/parser.js?v=8"></script>
+  <script src="js/splitter.js?v=8"></script>
+  <script src="js/ai.js?v=8"></script>
+  <script src="js/app.js?v=8"></script>
 </body>
 </html>

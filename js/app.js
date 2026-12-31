@@ -240,11 +240,183 @@
     });
   }
 
+  // ===================== Auto-Scroll Reader (Smooth Continuous + By Lines) =====================
+  const autoScroll = {
+    active: false,
+    running: false,
+    rafId: null,
+    timerId: null,
+    lastFrame: 0,
+    virtualY: 0
+  };
+
+  function getAutoScrollConfig() {
+    const s = window.SoulAI.getSettings();
+    return {
+      onOpen: Boolean(s.autoScrollOnOpen),
+      mode: s.autoScrollMode === 'lines' ? 'lines' : 'smooth',
+      speed: Math.max(1, Math.min(10, Number(s.autoScrollSpeed) || 3)),
+      lines: Math.max(1, Math.min(8, Number(s.autoScrollLines) || 2))
+    };
+  }
+
+  function syncAutoScrollUI() {
+    const cfg = getAutoScrollConfig();
+    const bar = $('#autoscroll-bar');
+    const fab = $('#autoscroll-fab');
+    const toggleBtn = $('#as-toggle');
+    const modeBtn = $('#as-mode');
+    const linesGrp = $('#as-lines-group');
+    const spdVal = $('#as-speed-val');
+    const lnsVal = $('#as-lines-val');
+    const dockBtn = $('#btn-ch-autoscroll');
+
+    const inReader = state.view === 'reader';
+    if (bar) bar.classList.toggle('hidden', !autoScroll.active || !inReader);
+    if (fab) fab.classList.toggle('hidden', autoScroll.active || !inReader);
+    if (toggleBtn) {
+      toggleBtn.textContent = autoScroll.running ? '⏸' : '▶';
+      toggleBtn.setAttribute('aria-label', autoScroll.running ? 'Pause auto-scroll' : 'Resume auto-scroll');
+    }
+    if (modeBtn) {
+      modeBtn.textContent = cfg.mode === 'smooth' ? 'Smooth' : 'Lines';
+      modeBtn.title = cfg.mode === 'smooth'
+        ? 'Continuous smooth glide (tap to switch to By Lines)'
+        : 'Step-by-step line scroll (tap to switch to Smooth)';
+    }
+    if (linesGrp) linesGrp.classList.toggle('hidden', cfg.mode !== 'lines');
+    if (spdVal) spdVal.textContent = `Spd ${cfg.speed}`;
+    if (lnsVal) lnsVal.textContent = `${cfg.lines} ln`;
+    if (dockBtn) {
+      dockBtn.classList.toggle('active', autoScroll.running);
+      dockBtn.textContent = autoScroll.running ? '⏸ Scrolling' : '▶ Auto-scroll';
+    }
+  }
+
+  function clearAutoScrollTimers() {
+    if (autoScroll.rafId) { cancelAnimationFrame(autoScroll.rafId); autoScroll.rafId = null; }
+    if (autoScroll.timerId) { clearTimeout(autoScroll.timerId); autoScroll.timerId = null; }
+    autoScroll.lastFrame = 0;
+  }
+
+  function pauseAutoScroll() {
+    clearAutoScrollTimers();
+    autoScroll.running = false;
+    syncAutoScrollUI();
+  }
+
+  function stopAutoScroll() {
+    clearAutoScrollTimers();
+    autoScroll.running = false;
+    autoScroll.active = false;
+    syncAutoScrollUI();
+  }
+
+  function measureLineHeightPx() {
+    const el = $('#reader-body-text');
+    if (el) {
+      const cs = getComputedStyle(el);
+      const lh = parseFloat(cs.lineHeight);
+      if (!Number.isNaN(lh) && lh > 10) return lh;
+      const fs = parseFloat(cs.fontSize);
+      if (!Number.isNaN(fs) && fs > 8) return fs * 1.85;
+    }
+    return (window.SoulAI.getSettings().readerFontSize || 17) * 1.85;
+  }
+
+  // Option A: Truly continuous silky pixel-by-pixel glide (sub-pixel accumulator avoids stutter)
+  function runContinuousSmoothScroll() {
+    if (!autoScroll.running || state.view !== 'reader') return;
+    autoScroll.virtualY = window.scrollY || window.pageYOffset || 0;
+    autoScroll.lastFrame = performance.now();
+
+    const tick = (now) => {
+      if (!autoScroll.running || state.view !== 'reader') return;
+      const cfg = getAutoScrollConfig();
+      if (cfg.mode !== 'smooth') return;
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const dt = Math.min(64, Math.max(0, now - autoScroll.lastFrame)) / 1000;
+      autoScroll.lastFrame = now;
+
+      // Speed 1 = ~10 px/s (very calm), 3 = ~24 px/s, 5 = ~40 px/s, 10 = ~90 px/s
+      const pxPerSec = 8 + Math.pow(cfg.speed, 1.38) * 3.4;
+      autoScroll.virtualY = Math.min(maxScroll, autoScroll.virtualY + pxPerSec * dt);
+      window.scrollTo({ top: autoScroll.virtualY, behavior: 'instant' });
+
+      if (autoScroll.virtualY >= maxScroll - 1) {
+        pauseAutoScroll();
+        toast('Reached end of chapter');
+        return;
+      }
+      autoScroll.rafId = requestAnimationFrame(tick);
+    };
+    autoScroll.rafId = requestAnimationFrame(tick);
+  }
+
+  // Option B: Step-by-step gentle ease-in-out glide by N lines with a short reading pause
+  function scheduleNextAutoScrollStep(delayMs) {
+    clearAutoScrollTimers();
+    if (!autoScroll.running || state.view !== 'reader') return;
+    const cfg = getAutoScrollConfig();
+    if (cfg.mode === 'smooth') {
+      autoScroll.timerId = setTimeout(() => runContinuousSmoothScroll(), delayMs);
+    } else {
+      autoScroll.timerId = setTimeout(() => runAutoScrollLineStep(), delayMs);
+    }
+  }
+
+  function runAutoScrollLineStep() {
+    if (!autoScroll.running || state.view !== 'reader') return;
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    const startY = window.scrollY || window.pageYOffset || 0;
+    if (startY >= maxScroll - 4) {
+      pauseAutoScroll();
+      toast('Reached end of chapter');
+      return;
+    }
+    const cfg = getAutoScrollConfig();
+    const stepPx = Math.max(18, Math.round(cfg.lines * measureLineHeightPx()));
+    const targetY = Math.min(maxScroll, startY + stepPx);
+    const glideMs = Math.max(420, Math.round(1700 - (cfg.speed - 1) * 140));
+    const pauseMs = Math.max(120, Math.round(2400 - (cfg.speed - 1) * 255));
+    const startTime = performance.now();
+    const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+
+    const tick = (now) => {
+      if (!autoScroll.running || state.view !== 'reader') return;
+      if (getAutoScrollConfig().mode !== 'lines') return;
+      const p = Math.min(1, (now - startTime) / glideMs);
+      window.scrollTo({ top: startY + (targetY - startY) * easeInOut(p), behavior: 'instant' });
+      if (p < 1) {
+        autoScroll.rafId = requestAnimationFrame(tick);
+      } else {
+        autoScroll.rafId = null;
+        if (targetY >= maxScroll - 4) {
+          pauseAutoScroll();
+          toast('Reached end of chapter');
+        } else {
+          scheduleNextAutoScrollStep(pauseMs);
+        }
+      }
+    };
+    autoScroll.rafId = requestAnimationFrame(tick);
+  }
+
+  function startAutoScroll(initialDelayMs = 180) {
+    if (state.view !== 'reader') return;
+    clearAutoScrollTimers();
+    autoScroll.active = true;
+    autoScroll.running = true;
+    syncAutoScrollUI();
+    scheduleNextAutoScrollStep(initialDelayMs);
+  }
+
   function getChapterLevel(ch) {
     return (ch && ch.level) || window.SoulSplitter.detectHierarchyLevel(ch?.title || '');
   }
 
   function navigate(view, opts = {}) {
+    if (state.view === 'reader' && view !== 'reader') stopAutoScroll();
     saveCurrentScroll();
     // Save per-book transient state before leaving
     if (state.activeBookId) {
@@ -279,6 +451,7 @@
   }
 
   function goBack(fallback = 'home') {
+    if (state.view === 'reader') stopAutoScroll();
     saveCurrentScroll();
     const prev = state.history.pop();
     if (prev) {
@@ -421,6 +594,7 @@
       case 'profile': renderProfile(main); break;
       default: renderHome(main);
     }
+    syncAutoScrollUI();
   }
 
   function renderHome(main) {
@@ -1294,6 +1468,7 @@
     }
 
     const goChapter = async (targetIdx) => {
+      stopAutoScroll();
       markChapterVisited(book, targetIdx);
       await window.SoulDB.saveBook(book);
       state.activeChapterIndex = targetIdx;
@@ -1401,10 +1576,16 @@
       }
     });
     $('#btn-ch-ask')?.addEventListener('click', () => openAskForBook(book.id, idx));
+    $('#btn-ch-autoscroll')?.addEventListener('click', () => {
+      if (autoScroll.running) pauseAutoScroll(true);
+      else startAutoScroll(220);
+    });
 
     $('#r-more-menu')?.addEventListener('click', () => {
+      pauseAutoScroll(true);
       const curSettings = window.SoulAI.getSettings();
       const isDark = curSettings.readerTheme === 'dark';
+      const asCfg = getAutoScrollConfig();
       openModal('Reading Options', `
         <div class="sheet-list">
           <div class="sheet-item" style="cursor:default;">
@@ -1415,6 +1596,35 @@
               <button class="btn btn-sm" id="rm-font-inc" type="button" style="min-width:40px;">A+</button>
             </div>
           </div>
+          <div class="sheet-section-label">Auto-Scroll Reading</div>
+          <div class="sheet-item" style="cursor:default;">
+            <span>Scroll mode</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button class="chip ${asCfg.mode === 'smooth' ? 'active' : ''}" id="rm-as-mode-smooth" type="button" style="padding:5px 10px; font-size:12px;">Smooth</button>
+              <button class="chip ${asCfg.mode === 'lines' ? 'active' : ''}" id="rm-as-mode-lines" type="button" style="padding:5px 10px; font-size:12px;">By lines</button>
+            </div>
+          </div>
+          <button class="sheet-item" id="rm-as-onopen" type="button">
+            <span>Auto-start when opening a chapter</span>
+            <span class="badge ${asCfg.onOpen ? 'badge-success' : ''}" id="rm-as-onopen-badge">${asCfg.onOpen ? 'On' : 'Off'}</span>
+          </button>
+          <div class="sheet-item" style="cursor:default;">
+            <span>Scroll speed</span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button class="btn btn-sm" id="rm-as-spd-dec" type="button" style="min-width:36px;">−</button>
+              <span id="rm-as-spd-val" style="font-size:13px; min-width:26px; text-align:center;">${asCfg.speed}</span>
+              <button class="btn btn-sm" id="rm-as-spd-inc" type="button" style="min-width:36px;">+</button>
+            </div>
+          </div>
+          <div class="sheet-item ${asCfg.mode === 'lines' ? '' : 'hidden'}" id="rm-as-lines-row" style="cursor:default;">
+            <span>Lines per scroll</span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button class="btn btn-sm" id="rm-as-lns-dec" type="button" style="min-width:36px;">−</button>
+              <span id="rm-as-lns-val" style="font-size:13px; min-width:52px; text-align:center;">${asCfg.lines} ${asCfg.lines === 1 ? 'line' : 'lines'}</span>
+              <button class="btn btn-sm" id="rm-as-lns-inc" type="button" style="min-width:36px;">+</button>
+            </div>
+          </div>
+          <div class="sheet-section-label">Reader</div>
           <button class="sheet-item" id="rm-theme" type="button"><span>${isDark ? '☀ Switch to Light mode' : '🌙 Switch to Dark mode'}</span></button>
           <button class="sheet-item" id="rm-explain" type="button"><span>Explain simply</span></button>
           <button class="sheet-item" id="rm-edit" type="button"><span>Edit chapter text</span></button>
@@ -1427,8 +1637,49 @@
         const lbl = $('#rm-font-val');
         if (lbl) lbl.textContent = `${next}px`;
       };
+      const updateAsSheet = () => {
+        const c = getAutoScrollConfig();
+        const ms = $('#rm-as-mode-smooth'); if (ms) ms.classList.toggle('active', c.mode === 'smooth');
+        const ml = $('#rm-as-mode-lines'); if (ml) ml.classList.toggle('active', c.mode === 'lines');
+        const lr = $('#rm-as-lines-row'); if (lr) lr.classList.toggle('hidden', c.mode !== 'lines');
+        const b = $('#rm-as-onopen-badge');
+        if (b) { b.textContent = c.onOpen ? 'On' : 'Off'; b.classList.toggle('badge-success', c.onOpen); }
+        const sv = $('#rm-as-spd-val'); if (sv) sv.textContent = String(c.speed);
+        const lv = $('#rm-as-lns-val'); if (lv) lv.textContent = `${c.lines} ${c.lines === 1 ? 'line' : 'lines'}`;
+        syncAutoScrollUI();
+      };
       $('#rm-font-dec')?.addEventListener('click', () => applySize(Math.max(13, window.SoulAI.getSettings().readerFontSize - 2)));
       $('#rm-font-inc')?.addEventListener('click', () => applySize(Math.min(28, window.SoulAI.getSettings().readerFontSize + 2)));
+      $('#rm-as-mode-smooth')?.addEventListener('click', () => {
+        window.SoulAI.saveSettings({ autoScrollMode: 'smooth' });
+        updateAsSheet();
+      });
+      $('#rm-as-mode-lines')?.addEventListener('click', () => {
+        window.SoulAI.saveSettings({ autoScrollMode: 'lines' });
+        updateAsSheet();
+      });
+      $('#rm-as-onopen')?.addEventListener('click', () => {
+        const next = !getAutoScrollConfig().onOpen;
+        window.SoulAI.saveSettings({ autoScrollOnOpen: next });
+        updateAsSheet();
+        toast(next ? 'Auto-scroll will start when chapters open' : 'Auto-start turned off');
+      });
+      $('#rm-as-spd-dec')?.addEventListener('click', () => {
+        window.SoulAI.saveSettings({ autoScrollSpeed: Math.max(1, getAutoScrollConfig().speed - 1) });
+        updateAsSheet();
+      });
+      $('#rm-as-spd-inc')?.addEventListener('click', () => {
+        window.SoulAI.saveSettings({ autoScrollSpeed: Math.min(10, getAutoScrollConfig().speed + 1) });
+        updateAsSheet();
+      });
+      $('#rm-as-lns-dec')?.addEventListener('click', () => {
+        window.SoulAI.saveSettings({ autoScrollLines: Math.max(1, getAutoScrollConfig().lines - 1) });
+        updateAsSheet();
+      });
+      $('#rm-as-lns-inc')?.addEventListener('click', () => {
+        window.SoulAI.saveSettings({ autoScrollLines: Math.min(8, getAutoScrollConfig().lines + 1) });
+        updateAsSheet();
+      });
       $('#rm-theme')?.addEventListener('click', () => {
         const next = window.SoulAI.getSettings().readerTheme === 'dark' ? 'light' : 'dark';
         window.SoulAI.saveSettings({ readerTheme: next, appTheme: next });
@@ -1440,6 +1691,12 @@
       $('#rm-edit')?.addEventListener('click', () => { openEditChapterModal(); });
       $('#rm-ask')?.addEventListener('click', () => { closeModal(); openAskForBook(book.id, idx); });
     });
+
+    if (getAutoScrollConfig().onOpen && !state.readerSearchOpen && !autoScroll.running) {
+      startAutoScroll(1600);
+    } else {
+      syncAutoScrollUI();
+    }
 
     $('#r-search-toggle')?.addEventListener('click', () => {
       state.readerSearchOpen = !state.readerSearchOpen;
@@ -2568,7 +2825,66 @@
       });
     });
 
-    document.querySelectorAll('.nav-item').forEach((btn) => {
+    // Global 1-tap Upload button in bottom navigation bar
+    $('#nav-upload-btn')?.addEventListener('click', () => {
+      const inp = $('#nav-upload-input');
+      if (inp) { inp.value = ''; inp.click(); }
+    });
+    $('#nav-upload-input')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) directUploadAndOpen(file);
+    });
+
+    // Global floating Auto-Scroll mini-bar & bottom-right thumb trigger
+    $('#autoscroll-fab')?.addEventListener('click', () => startAutoScroll(180));
+    $('#as-toggle')?.addEventListener('click', () => {
+      if (autoScroll.running) pauseAutoScroll();
+      else startAutoScroll(140);
+    });
+    $('#as-mode')?.addEventListener('click', () => {
+      const next = getAutoScrollConfig().mode === 'smooth' ? 'lines' : 'smooth';
+      window.SoulAI.saveSettings({ autoScrollMode: next });
+      syncAutoScrollUI();
+      toast(next === 'smooth' ? 'Continuous smooth scroll' : 'Line-by-line scroll', 1800);
+      if (autoScroll.running) startAutoScroll(120);
+    });
+    $('#as-speed-dec')?.addEventListener('click', () => {
+      const next = Math.max(1, getAutoScrollConfig().speed - 1);
+      window.SoulAI.saveSettings({ autoScrollSpeed: next });
+      syncAutoScrollUI();
+      if (autoScroll.running && getAutoScrollConfig().mode === 'lines') scheduleNextAutoScrollStep(220);
+    });
+    $('#as-speed-inc')?.addEventListener('click', () => {
+      const next = Math.min(10, getAutoScrollConfig().speed + 1);
+      window.SoulAI.saveSettings({ autoScrollSpeed: next });
+      syncAutoScrollUI();
+      if (autoScroll.running && getAutoScrollConfig().mode === 'lines') scheduleNextAutoScrollStep(180);
+    });
+    $('#as-lines-dec')?.addEventListener('click', () => {
+      const next = Math.max(1, getAutoScrollConfig().lines - 1);
+      window.SoulAI.saveSettings({ autoScrollLines: next });
+      syncAutoScrollUI();
+    });
+    $('#as-lines-inc')?.addEventListener('click', () => {
+      const next = Math.min(8, getAutoScrollConfig().lines + 1);
+      window.SoulAI.saveSettings({ autoScrollLines: next });
+      syncAutoScrollUI();
+    });
+    $('#as-close')?.addEventListener('click', () => stopAutoScroll());
+
+    // Pause auto-scroll gracefully whenever the user manually scrolls or drags
+    const onManualScrollIntent = (e) => {
+      if (!autoScroll.running) return;
+      if (e.target && e.target.closest && e.target.closest('#autoscroll-bar, #autoscroll-fab, #modal-card')) return;
+      pauseAutoScroll(true);
+    };
+    window.addEventListener('wheel', onManualScrollIntent, { passive: true });
+    window.addEventListener('touchstart', onManualScrollIntent, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && autoScroll.running) pauseAutoScroll(true);
+    });
+
+    document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const view = btn.dataset.view;
         if (view === 'ask' && state.activeBookId) {

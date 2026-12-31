@@ -9,7 +9,11 @@ window.SoulAI = (function () {
     appTheme: 'light',     // 'light' | 'dark'
     readerTheme: 'light',  // 'light' | 'dark'
     readerFontSize: 17,
-    pinHash: '',           // SHA-256 hash when privacy PIN lock is enabled
+    autoScrollOnOpen: false, // automatically start smooth reading scroll when opening a chapter
+    autoScrollMode: 'smooth', // 'smooth' (continuous glide) | 'lines' (step-by-step lines)
+    autoScrollSpeed: 3,      // 1 (very slow) to 10 (fast)
+    autoScrollLines: 2,      // 1 to 8 lines per step (only used in 'lines' mode)
+    pinHash: '',             // SHA-256 hash when privacy PIN lock is enabled
     pinLength: 4
   };
 

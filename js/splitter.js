@@ -463,6 +463,7 @@ window.SoulSplitter = (function () {
     detectHierarchyLevel,
     normalizeBookHierarchy,
     levelLabel,
+    cleanOutlineTitle,
     tagChapters
   };
 })();

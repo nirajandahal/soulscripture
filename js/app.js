@@ -35,7 +35,7 @@
     autoSummarizeOnOpen: false,
     justImportedBookId: null,
     showExcludedImport: false,
-    readerSummaryTab: 'summary', // summary | explain | none
+    readerSummaryTab: 'none', // default collapsed so actual book text opens first (summary | explain | none)
     importDraft: null,     // { title, author, language, parsed, encodingMode, rawText, method, chapters, ocrRunning }
     fetchedModels: [],
     dailyVerseIndex: new Date().getDate() % (window.DAILY_VERSES?.length || 1)
@@ -133,6 +133,170 @@
     }
     closeList();
     return out.join('');
+  }
+
+  // Safely highlight search matches inside rendered HTML without touching tag names/attributes
+  function highlightHtmlSafe(html, query) {
+    const q = (query || '').trim();
+    if (!q) return html;
+    const re = new RegExp(`(${escapeRegExp(esc(q))})`, 'gi');
+    return String(html).split(/(<[^>]+>)/g).map((part) => {
+      if (part.startsWith('<')) return part;
+      return part.replace(re, '<mark class="search-hit">$1</mark>');
+    }).join('');
+  }
+
+  // Rich, formatting-preserving chapter body renderer:
+  // - Reflows hard-wrapped PDF column breaks into crisp <p> paragraphs (fixes narrow half-screen text!)
+  // - Preserves Sanskrit/Devanagari verse blocks (॥, ।), poetry stanzas, dialogue turns, lists,
+  //   blockquotes, inline **bold** / *italic* / `code`, speaker labels, subheadings, and dividers.
+  function formatChapterContent(rawText, searchQuery = '') {
+    const text = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!text) return '';
+
+    const inlineFormat = (s) => {
+      let out = esc(s)
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+      // Subtle bold speaker label for dramatic dialogue / glossary lines (e.g. "राम:" or "Narad:")
+      out = out.replace(/^([A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.]{0,24})\s*:\s+/, (m, label) => {
+        if (label.split(/\s+/).length <= 3) {
+          return `<span class="reader-speaker">${label}:</span> `;
+        }
+        return m;
+      });
+      return out;
+    };
+
+    // Unwrap PDF-wrapped prose lines safely while keeping hyphenated words intact
+    const joinProseLines = (lines) => {
+      let acc = '';
+      for (const line of lines) {
+        if (!acc) { acc = line; continue; }
+        if (/[a-z]-$/.test(acc) && /^[a-z]/.test(line)) {
+          acc = acc.slice(0, -1) + line;
+        } else {
+          acc += ' ' + line;
+        }
+      }
+      return acc;
+    };
+
+    const isDivider = (l) => /^(?:[-*_✦•=]\s*){3,}$/.test(l) || /^[✦❖ॐ]+$/.test(l);
+    const isVerseLine = (l) => /॥|\|\|/.test(l) || (/[।|]\s*$/.test(l) && l.length <= 105);
+    const isQuoteLine = (l) => /^>\s+/.test(l);
+    const isUlLine = (l) => /^(?:[-*•▪◦])\s+/.test(l);
+    const isOlLine = (l) => /^(?:[0-9]{1,3}|[०-९]{1,3})[.)]\s+\S/.test(l);
+    const isDialogueStart = (l) => /^["“‘'—–]/.test(l);
+    const isHeadingLine = (l, blockCount) => {
+      if (/^#{1,3}\s+/.test(l)) return true;
+      if (blockCount < 2) return false;
+      if (l.length < 3 || l.length > 58) return false;
+      if (/[.,;:?!।॥"'”’]$/.test(l)) return false;
+      if (/^(?:["“‘'—–\-*•>])/.test(l)) return false;
+      if (l.split(/\s+/).length > 7) return false;
+      // Only promote clear structural/date/title-like short standalone lines
+      return /^[A-Z\u0900-\u097F0-9०-९]/.test(l) && !/^[a-z]/.test(l);
+    };
+
+    const rawBlocks = text.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    const out = [];
+
+    for (let bi = 0; bi < rawBlocks.length; bi++) {
+      const lines = rawBlocks[bi].split('\n').map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) continue;
+
+      if (lines.length === 1 && isDivider(lines[0])) {
+        out.push('<div class="reader-divider" aria-hidden="true">✦ ✦ ✦</div>');
+        continue;
+      }
+
+      // Markdown / standalone subheading
+      if (lines.length === 1 && isHeadingLine(lines[0], rawBlocks.length)) {
+        const cleanHead = lines[0].replace(/^#{1,3}\s+/, '');
+        out.push(`<h3 class="reader-subhead">${inlineFormat(cleanHead)}</h3>`);
+        continue;
+      }
+
+      // Blockquote block
+      if (lines.every(isQuoteLine)) {
+        const qText = joinProseLines(lines.map((l) => l.replace(/^>\s+/, '')));
+        out.push(`<blockquote class="reader-quote">${inlineFormat(qText)}</blockquote>`);
+        continue;
+      }
+
+      // Bullet list block
+      if (lines.every(isUlLine)) {
+        out.push(`<ul class="reader-list">${lines.map((l) => `<li>${inlineFormat(l.replace(/^(?:[-*•▪◦])\s+/, ''))}</li>`).join('')}</ul>`);
+        continue;
+      }
+
+      // Numbered list block
+      if (lines.every(isOlLine)) {
+        out.push(`<ol class="reader-list">${lines.map((l) => `<li>${inlineFormat(l.replace(/^(?:[0-9]{1,3}|[०-९]{1,3})[.)]\s+/, ''))}</li>`).join('')}</ol>`);
+        continue;
+      }
+
+      // Sanskrit / Devanagari verse or stanza block (keeps line breaks intentional!)
+      const verseHits = lines.filter(isVerseLine).length;
+      const avgLineLen = lines.reduce((sum, l) => sum + l.length, 0) / lines.length;
+      if (verseHits >= 1 && (lines.some((l) => /॥|\|\|/.test(l)) || (verseHits >= 2 && avgLineLen <= 95))) {
+        out.push(`<div class="reader-verse">${lines.map((l) => inlineFormat(l)).join('\n')}</div>`);
+        continue;
+      }
+
+      // Mixed block (e.g. prose + bullets or heading + paragraph without blank line)
+      let proseBuf = [];
+      let listBuf = [];
+      let listKind = null;
+      const flushProse = () => {
+        if (!proseBuf.length) return;
+        out.push(`<p class="reader-p">${inlineFormat(joinProseLines(proseBuf))}</p>`);
+        proseBuf = [];
+      };
+      const flushList = () => {
+        if (!listBuf.length) return;
+        const tag = listKind === 'ol' ? 'ol' : 'ul';
+        out.push(`<${tag} class="reader-list">${listBuf.map((item) => `<li>${inlineFormat(item)}</li>`).join('')}</${tag}>`);
+        listBuf = [];
+        listKind = null;
+      };
+
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li];
+        if (isDivider(line)) {
+          flushProse(); flushList();
+          out.push('<div class="reader-divider" aria-hidden="true">✦ ✦ ✦</div>');
+        } else if (/^#{1,3}\s+/.test(line)) {
+          flushProse(); flushList();
+          out.push(`<h3 class="reader-subhead">${inlineFormat(line.replace(/^#{1,3}\s+/, ''))}</h3>`);
+        } else if (isUlLine(line)) {
+          flushProse();
+          if (listKind !== 'ul') { flushList(); listKind = 'ul'; }
+          listBuf.push(line.replace(/^(?:[-*•▪◦])\s+/, ''));
+        } else if (isOlLine(line)) {
+          flushProse();
+          if (listKind !== 'ol') { flushList(); listKind = 'ol'; }
+          listBuf.push(line.replace(/^(?:[0-9]{1,3}|[०-९]{1,3})[.)]\s+/, ''));
+        } else if (isQuoteLine(line)) {
+          flushProse(); flushList();
+          out.push(`<blockquote class="reader-quote">${inlineFormat(line.replace(/^>\s+/, ''))}</blockquote>`);
+        } else {
+          flushList();
+          // Keep separate dialogue speaker turns as distinct paragraphs
+          if (proseBuf.length && isDialogueStart(line) && /[.?!।"”’]$/.test(proseBuf[proseBuf.length - 1])) {
+            flushProse();
+          }
+          proseBuf.push(line);
+        }
+      }
+      flushProse();
+      flushList();
+    }
+
+    const html = out.join('\n');
+    return searchQuery ? highlightHtmlSafe(html, searchQuery) : html;
   }
 
   let toastTimer = null;
@@ -415,6 +579,16 @@
     return (ch && ch.level) || window.SoulSplitter.detectHierarchyLevel(ch?.title || '');
   }
 
+  // Ensures bare numeric or empty titles (e.g. "3.", "12.", "१.", "") always display clearly
+  function chapterDisplayTitle(ch) {
+    const raw = String((ch && ch.title) || '').trim();
+    if (!raw) return `Chapter ${(ch?.index ?? 0) + 1}`;
+    if (window.SoulSplitter && typeof window.SoulSplitter.cleanOutlineTitle === 'function') {
+      return window.SoulSplitter.cleanOutlineTitle(raw) || `Chapter ${(ch?.index ?? 0) + 1}`;
+    }
+    return raw;
+  }
+
   function navigate(view, opts = {}) {
     if (state.view === 'reader' && view !== 'reader') stopAutoScroll();
     saveCurrentScroll();
@@ -580,8 +754,22 @@
     return lang === 'sanskrit' ? 'ॐ' : lang === 'nepali' ? 'पु' : 'B';
   }
 
+  function updateReaderProgress() {
+    if (state.view !== 'reader') return;
+    const fill = $('#reader-progress-fill');
+    const pctEl = $('#reader-progress-pct');
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const y = Math.max(0, window.scrollY || window.pageYOffset || 0);
+    const pct = document.documentElement.scrollHeight <= window.innerHeight + 4
+      ? 100
+      : Math.min(100, Math.max(0, Math.round((y / maxScroll) * 100)));
+    if (fill) fill.style.width = `${pct}%`;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+  }
+
   function render() {
     updateHeaderStatus();
+    document.body.classList.toggle('view-reader', state.view === 'reader');
     const main = $('#main-content');
     main.classList.toggle('main-ask', state.view === 'ask');
     switch (state.view) {
@@ -908,7 +1096,7 @@
       return `
         <button class="chapter-clean-row level-${level} ${insideKanda && level === 'subchapter' ? 'under-kanda' : ''} ${isLast ? 'is-last-read' : ''}" data-open-chapter="${ch.index}" type="button">
           <div class="chapter-clean-main">
-            <div class="chapter-clean-title">${q ? highlightText(ch.title, q) : esc(ch.title)}</div>
+            <div class="chapter-clean-title">${q ? highlightText(chapterDisplayTitle(ch), q) : esc(chapterDisplayTitle(ch))}</div>
             <p class="chapter-clean-snippet">${q ? highlightText(snippetText, q) : esc(snippetText)}</p>
             <div class="chapter-clean-meta">
               <span class="badge ${level === 'kanda' ? 'badge-kanda' : level === 'subchapter' ? 'badge-subchapter' : ''}" style="font-size:10.5px; padding:1px 7px;">${esc(lvlLabel)} ${ch.index + 1}</span>
@@ -990,7 +1178,7 @@
           state.readerReturnView = null;
           state.readerShowEnglish = false;
           state.readerEnglishOnly = false;
-          state.readerSummaryTab = 'summary';
+          state.readerSummaryTab = 'none';
           if (state.chapterQuery.trim()) {
             state.readerSearchOpen = true;
             state.readerSearchScope = 'chapter';
@@ -1136,7 +1324,7 @@
       state.readerReturnView = null;
       state.readerShowEnglish = false;
       state.readerEnglishOnly = false;
-      state.readerSummaryTab = 'summary';
+      state.readerSummaryTab = 'none';
       state.readerSearchOpen = false;
       navigate('reader', { bookId: book.id, chapterIndex: resumeIdx });
     });
@@ -1230,7 +1418,7 @@
         markChapterVisited(book, idx);
         await window.SoulDB.saveBook(book);
         state.readerSearchOpen = false;
-        state.readerSummaryTab = 'summary';
+        state.readerSummaryTab = 'none';
         navigate('reader', { bookId: book.id, chapterIndex: idx });
       });
     });
@@ -1287,11 +1475,16 @@
     const showEnBox = isNonEnglish && ch.englishTranslation && state.readerShowEnglish;
     const hideOriginal = showEnBox && state.readerEnglishOnly;
 
+    const isDevanagari = /[\u0900-\u097F]/.test((ch.content || '').slice(0, 1500));
+    const fontStyle = settings.readerFontStyle === 'sans' ? 'sans' : 'serif';
+    const widthMode = settings.readerWidth === 'wide' ? 'wide' : 'normal';
+
     const buildBodyHtml = () => {
       const q = state.readerSearchQuery.trim();
-      return (state.readerSearchOpen && q && state.readerSearchScope === 'chapter')
-        ? highlightText(ch.content, q)
-        : esc(ch.content);
+      return formatChapterContent(
+        ch.content,
+        (state.readerSearchOpen && q && state.readerSearchScope === 'chapter') ? q : ''
+      );
     };
 
     const buildSearchFeedbackHtml = () => {
@@ -1336,21 +1529,27 @@
     const nextCh = idx < book.chapters.length - 1 ? book.chapters[idx + 1] : null;
 
     main.innerHTML = `
-      <article class="reader-shell theme-${esc(settings.readerTheme)}">
-        <div class="reader-progress-track" aria-hidden="true">
-          <div class="reader-progress-fill" style="width:${progressPct}%"></div>
-        </div>
-
-        <div class="reader-slim-bar">
-          <button class="circle-icon-btn" id="reader-back" type="button" title="${state.readerReturnView === 'ask' ? 'Back to Ask' : 'Back to chapters'}" aria-label="Back" style="width:auto; padding:0 8px; font-size:13.5px; gap:4px; display:inline-flex; align-items:center;">← <span>${state.readerReturnView === 'ask' ? 'Ask' : 'Chapters'}</span></button>
-          <div class="reader-slim-meta">Chapter ${idx + 1} of ${book.chapters.length} · ~${readMins} min</div>
-          <div class="reader-slim-actions">
-            <button class="circle-icon-btn ${state.readerSearchOpen ? 'active' : ''}" id="r-search-toggle" type="button" title="Search" aria-label="Search">🔍</button>
-            <button class="circle-icon-btn" id="r-more-menu" type="button" title="Reading options" aria-label="Reading options">⋯</button>
+      <article id="reader-article" class="reader-shell reader-v2 theme-${esc(settings.readerTheme)} font-${fontStyle} width-${widthMode}">
+        <div class="reader-sticky-top">
+          <div class="reader-slim-bar">
+            <button class="circle-icon-btn" id="reader-back" type="button" title="${state.readerReturnView === 'ask' ? 'Back to Ask' : 'Back to chapters'}" aria-label="Back" style="width:auto; padding:0 8px; font-size:13.5px; gap:4px; display:inline-flex; align-items:center;">← <span>${state.readerReturnView === 'ask' ? 'Ask' : 'Chapters'}</span></button>
+            <button class="reader-slim-meta-btn" id="r-chapter-picker" type="button" title="Jump to another chapter">
+              <span>Ch. ${idx + 1}/${book.chapters.length}</span>
+              <span aria-hidden="true" style="opacity:.45;">·</span>
+              <span id="reader-progress-pct">0%</span>
+              <span aria-hidden="true" style="font-size:10px; opacity:.65;">▾</span>
+            </button>
+            <div class="reader-slim-actions">
+              <button class="circle-icon-btn ${state.readerSearchOpen ? 'active' : ''}" id="r-search-toggle" type="button" title="Search" aria-label="Search">🔍</button>
+              <button class="circle-icon-btn" id="r-more-menu" type="button" title="Reading options" aria-label="Reading options">⋯</button>
+            </div>
+          </div>
+          <div class="reader-progress-track-v2" aria-hidden="true">
+            <div id="reader-progress-fill" class="reader-progress-fill-v2"></div>
           </div>
         </div>
 
-        <div class="reader-inner">
+        <div class="reader-v2-inner">
           ${state.readerSearchOpen ? `
             <div class="reader-search-panel">
               <div class="reader-search-row">
@@ -1363,22 +1562,28 @@
             </div>
           ` : ''}
 
-          <div class="reader-hero">
-            <div style="font-size:12px; font-weight:700; color:var(--brand); margin-bottom:4px;">${esc(book.title)} · Chapter ${idx + 1}</div>
-            <h1 class="reader-title">${esc(ch.title)}</h1>
-            <div class="reader-meta-line">
+          <header class="reader-v2-hero">
+            ${(() => {
+              const displayTitle = chapterDisplayTitle(ch);
+              const isGenericNum = /^(?:Chapter|अध्याय)\s+[0-9०-९]+$/i.test(displayTitle.trim());
+              return `
+                <div class="reader-v2-kicker">${esc(book.title)}${isGenericNum ? '' : ` · Chapter ${idx + 1}`}</div>
+                <h1 class="reader-v2-title ${/[\u0900-\u097F]/.test(displayTitle) ? 'lang-dev' : ''}">${esc(displayTitle)}</h1>
+              `;
+            })()}
+            <div class="reader-v2-meta">
               <span>${wordCount} words</span>
               <span>·</span>
               <span>~${readMins} min read</span>
             </div>
-            <div class="reader-dock" aria-label="Chapter tools">
+            <div class="reader-dock-v2" aria-label="Chapter tools">
               <button class="dock-pill ${activeBox?.type === 'summary' ? 'active' : ''}" id="btn-ch-summarize" type="button">✨ Summary</button>
               ${isNonEnglish ? `
-                <button class="dock-pill ${showEnBox ? 'active' : ''}" id="btn-ch-translate-en" type="button">🌐 Modern English</button>
+                <button class="dock-pill ${showEnBox ? 'active' : ''}" id="btn-ch-translate-en" type="button">🌐 English</button>
               ` : ''}
-              <button class="dock-pill" id="btn-ch-ask" type="button">Ask Ch. ${idx + 1}</button>
+              <button class="dock-pill" id="btn-ch-ask" type="button" aria-label="Ask about this chapter">Ask</button>
             </div>
-          </div>
+          </header>
 
           ${showEnBox ? `
             <div class="translation-box">
@@ -1409,18 +1614,16 @@
             </div>
           ` : ''}
 
-          <div class="reader-ornament" aria-hidden="true">✦</div>
-
-          ${hideOriginal ? '' : `<div id="reader-body-text" class="reader-body">${buildBodyHtml()}</div>`}
+          ${hideOriginal ? '' : `<div id="reader-body-text" class="reader-body-v2 ${isDevanagari ? 'lang-dev' : ''}">${buildBodyHtml()}</div>`}
 
           <div class="reader-nav">
             <button class="reader-nav-card" id="r-prev" type="button" ${prevCh ? '' : 'disabled'}>
               <span class="reader-nav-dir">← Previous</span>
-              <span class="reader-nav-title">${prevCh ? esc(prevCh.title) : 'Beginning of book'}</span>
+              <span class="reader-nav-title">${prevCh ? esc(chapterDisplayTitle(prevCh)) : 'Beginning of book'}</span>
             </button>
             <button class="reader-nav-card next" id="r-next" type="button" ${nextCh ? '' : 'disabled'}>
-              <span class="reader-nav-dir">Next →</span>
-              <span class="reader-nav-title">${nextCh ? esc(nextCh.title) : 'End of book'}</span>
+              <span class="reader-nav-dir">Next Chapter →</span>
+              <span class="reader-nav-title">${nextCh ? esc(chapterDisplayTitle(nextCh)) : 'End of book'}</span>
             </button>
           </div>
         </div>
@@ -1472,7 +1675,7 @@
       markChapterVisited(book, targetIdx);
       await window.SoulDB.saveBook(book);
       state.activeChapterIndex = targetIdx;
-      state.readerSummaryTab = 'summary';
+      state.readerSummaryTab = 'none';
       state.readerShowEnglish = false;
       state.readerEnglishOnly = false;
       state.readerReturnView = null;
@@ -1575,6 +1778,27 @@
         navigate('book', { bookId: book.id, restoreScroll: true });
       }
     });
+    $('#r-chapter-picker')?.addEventListener('click', () => {
+      pauseAutoScroll();
+      openModal(book.title, `
+        <div class="sheet-list" style="max-height:60vh; overflow-y:auto;">
+          <div class="sheet-section-label">Jump to Chapter (${book.chapters.length})</div>
+          ${book.chapters.map((c) => `
+            <button class="sheet-item ${c.index === idx ? 'active' : ''}" data-r-jump="${c.index}" type="button">
+              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(chapterDisplayTitle(c))}</span>
+              ${c.index === idx ? '<span aria-hidden="true">✓</span>' : `<span class="help-text" style="margin:0;">Ch. ${c.index + 1}</span>`}
+            </button>
+          `).join('')}
+        </div>
+      `);
+      document.querySelectorAll('[data-r-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          closeModal();
+          const targetIdx = Number(btn.dataset.rJump);
+          if (targetIdx !== idx) goChapter(targetIdx);
+        });
+      });
+    });
     $('#btn-ch-ask')?.addEventListener('click', () => openAskForBook(book.id, idx));
     $('#btn-ch-autoscroll')?.addEventListener('click', () => {
       if (autoScroll.running) pauseAutoScroll(true);
@@ -1585,6 +1809,8 @@
       pauseAutoScroll(true);
       const curSettings = window.SoulAI.getSettings();
       const isDark = curSettings.readerTheme === 'dark';
+      const curFont = curSettings.readerFontStyle === 'sans' ? 'sans' : 'serif';
+      const curWidth = curSettings.readerWidth === 'wide' ? 'wide' : 'normal';
       const asCfg = getAutoScrollConfig();
       openModal('Reading Options', `
         <div class="sheet-list">
@@ -1594,6 +1820,20 @@
               <button class="btn btn-sm" id="rm-font-dec" type="button" style="min-width:40px;">A−</button>
               <span id="rm-font-val" style="font-size:13px; min-width:34px; text-align:center;">${curSettings.readerFontSize}px</span>
               <button class="btn btn-sm" id="rm-font-inc" type="button" style="min-width:40px;">A+</button>
+            </div>
+          </div>
+          <div class="sheet-item" style="cursor:default;">
+            <span>Font style</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button class="chip ${curFont === 'serif' ? 'active' : ''}" id="rm-font-serif" type="button" style="padding:5px 10px; font-size:12px; font-family:var(--font-book);">Serif</button>
+              <button class="chip ${curFont === 'sans' ? 'active' : ''}" id="rm-font-sans" type="button" style="padding:5px 10px; font-size:12px;">Sans</button>
+            </div>
+          </div>
+          <div class="sheet-item" style="cursor:default;">
+            <span>Reading width</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button class="chip ${curWidth === 'normal' ? 'active' : ''}" id="rm-width-normal" type="button" style="padding:5px 10px; font-size:12px;">Normal</button>
+              <button class="chip ${curWidth === 'wide' ? 'active' : ''}" id="rm-width-wide" type="button" style="padding:5px 10px; font-size:12px;">Wide</button>
             </div>
           </div>
           <div class="sheet-section-label">Auto-Scroll Reading</div>
@@ -1650,6 +1890,31 @@
       };
       $('#rm-font-dec')?.addEventListener('click', () => applySize(Math.max(13, window.SoulAI.getSettings().readerFontSize - 2)));
       $('#rm-font-inc')?.addEventListener('click', () => applySize(Math.min(28, window.SoulAI.getSettings().readerFontSize + 2)));
+      const applyFontStyle = (nextStyle) => {
+        window.SoulAI.saveSettings({ readerFontStyle: nextStyle });
+        const art = $('#reader-article');
+        if (art) {
+          art.classList.toggle('font-serif', nextStyle === 'serif');
+          art.classList.toggle('font-sans', nextStyle === 'sans');
+        }
+        $('#rm-font-serif')?.classList.toggle('active', nextStyle === 'serif');
+        $('#rm-font-sans')?.classList.toggle('active', nextStyle === 'sans');
+      };
+      const applyWidth = (nextWidth) => {
+        window.SoulAI.saveSettings({ readerWidth: nextWidth });
+        const art = $('#reader-article');
+        if (art) {
+          art.classList.toggle('width-normal', nextWidth === 'normal');
+          art.classList.toggle('width-wide', nextWidth === 'wide');
+        }
+        $('#rm-width-normal')?.classList.toggle('active', nextWidth === 'normal');
+        $('#rm-width-wide')?.classList.toggle('active', nextWidth === 'wide');
+        updateReaderProgress();
+      };
+      $('#rm-font-serif')?.addEventListener('click', () => applyFontStyle('serif'));
+      $('#rm-font-sans')?.addEventListener('click', () => applyFontStyle('sans'));
+      $('#rm-width-normal')?.addEventListener('click', () => applyWidth('normal'));
+      $('#rm-width-wide')?.addEventListener('click', () => applyWidth('wide'));
       $('#rm-as-mode-smooth')?.addEventListener('click', () => {
         window.SoulAI.saveSettings({ autoScrollMode: 'smooth' });
         updateAsSheet();
@@ -1697,6 +1962,7 @@
     } else {
       syncAutoScrollUI();
     }
+    requestAnimationFrame(() => updateReaderProgress());
 
     $('#r-search-toggle')?.addEventListener('click', () => {
       state.readerSearchOpen = !state.readerSearchOpen;
@@ -2780,9 +3046,10 @@
     state.books = await window.SoulDB.seedIfEmpty();
     restoreNavState();
 
-    // Debounced scroll persistence so jumping between tabs or reloading keeps your place
+    // Debounced scroll persistence + live Reader progress hairline
     let scrollSaveTimer = null;
     window.addEventListener('scroll', () => {
+      updateReaderProgress();
       clearTimeout(scrollSaveTimer);
       scrollSaveTimer = setTimeout(() => {
         saveCurrentScroll();
